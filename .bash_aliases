@@ -49,18 +49,18 @@ wiki() {
 
 # Environment Configuration Status Report
 env-status() {
-    local status_script=""
-    for p in "$HOME/dotfiles/status.sh" "$HOME/Projects/dotfiles/status.sh" "./status.sh"; do
+    local doctor_script=""
+    for p in "$HOME/dotfiles/doctor.sh" "$HOME/Projects/dotfiles/doctor.sh" "./doctor.sh"; do
         if [ -x "$p" ]; then
-            status_script="$p"
+            doctor_script="$p"
             break
         fi
     done
 
-    if [ -n "$status_script" ]; then
-        "$status_script" "$@"
+    if [ -n "$doctor_script" ]; then
+        "$doctor_script" "$@"
     else
-        echo "status.sh not found. Clone dotfiles to ~/dotfiles or run from repo directory."
+        echo "doctor.sh not found. Clone dotfiles to ~/dotfiles or run from repo directory."
     fi
 }
 

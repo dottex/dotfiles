@@ -44,17 +44,17 @@ section "1. Shell Script Syntax Validation"
 begin_test "install.sh syntax"
 assert_bash_syntax "$REPO_DIR/install.sh"
 
-begin_test ".customize_environment syntax"
-assert_bash_syntax "$REPO_DIR/.customize_environment"
-
-begin_test "status.sh syntax"
-assert_bash_syntax "$REPO_DIR/status.sh"
+begin_test "doctor.sh syntax"
+assert_bash_syntax "$REPO_DIR/doctor.sh"
 
 begin_test "tests/run_tests.sh syntax"
 assert_bash_syntax "$REPO_DIR/tests/run_tests.sh"
 
 begin_test "tests/test_helpers.sh syntax"
 assert_bash_syntax "$REPO_DIR/tests/test_helpers.sh"
+
+begin_test "tests/test_doctor.sh syntax"
+assert_bash_syntax "$REPO_DIR/tests/test_doctor.sh"
 
 begin_test ".bash_aliases syntax"
 assert_bash_syntax "$REPO_DIR/.bash_aliases"
@@ -83,11 +83,11 @@ else
     fail "install.sh is not executable"
 fi
 
-begin_test "status.sh is executable"
-if [ -x "$REPO_DIR/status.sh" ]; then
-    pass "$REPO_DIR/status.sh is executable"
+begin_test "doctor.sh is executable"
+if [ -x "$REPO_DIR/doctor.sh" ]; then
+    pass "$REPO_DIR/doctor.sh is executable"
 else
-    fail "status.sh is not executable"
+    fail "doctor.sh is not executable"
 fi
 
 begin_test "tests/run_tests.sh is executable"
@@ -220,47 +220,54 @@ fi
 # ============================================================================
 # Test 6: Environment Status Report
 # ============================================================================
-section "6. Environment Status Report (status.sh)"
+section "6. Environment Status Report (doctor.sh)"
 
-STATUS_SCRIPT="$REPO_DIR/status.sh"
+DOCTOR_SCRIPT="$REPO_DIR/doctor.sh"
 
-begin_test "status.sh --help exits cleanly"
-assert_exit_ok "\"$STATUS_SCRIPT\" --help" "status.sh --help"
+begin_test "doctor.sh non-interactive version probes"
+if bash "$SCRIPT_DIR/test_doctor.sh"; then
+    pass "status reports complete with a non-interactive Vim probe"
+else
+    fail "status report regression checks failed"
+fi
 
-begin_test "status.sh --summary exits 0 or 1 with output"
-begin_test "status.sh --summary exits 0 or 1 with output"
-SUMMARY_OUT=$("$STATUS_SCRIPT" --summary 2>&1 || true)
+begin_test "doctor.sh --help exits cleanly"
+assert_exit_ok "\"$DOCTOR_SCRIPT\" --help" "doctor.sh --help"
+
+begin_test "doctor.sh --summary exits 0 or 1 with output"
+begin_test "doctor.sh --summary exits 0 or 1 with output"
+SUMMARY_OUT=$("$DOCTOR_SCRIPT" --summary 2>&1 || true)
 if [ -n "$SUMMARY_OUT" ]; then
     pass "summary output: $SUMMARY_OUT"
 else
-    fail "status.sh --summary produced no output"
+    fail "doctor.sh --summary produced no output"
 fi
 
-begin_test "status.sh --json produces valid JSON"
-JSON_OUT=$("$STATUS_SCRIPT" --json 2>/dev/null || true)
+begin_test "doctor.sh --json produces valid JSON"
+JSON_OUT=$("$DOCTOR_SCRIPT" --json 2>/dev/null || true)
 if [ -n "$JSON_OUT" ]; then
     assert_valid_json "$JSON_OUT" "JSON output is valid"
 else
-    fail "status.sh --json produced no output"
+    fail "doctor.sh --json produced no output"
 fi
 
-begin_test "status.sh JSON contains 'health' key"
-JSON_OUT=$("$STATUS_SCRIPT" --json 2>/dev/null || true)
+begin_test "doctor.sh JSON contains 'health' key"
+JSON_OUT=$("$DOCTOR_SCRIPT" --json 2>/dev/null || true)
 assert_contains "$JSON_OUT" '"health"' "JSON has health section"
 
-begin_test "status.sh JSON contains 'tools' key"
+begin_test "doctor.sh JSON contains 'tools' key"
 assert_contains "$JSON_OUT" '"tools"' "JSON has tools section"
 
-begin_test "status.sh detects WSL"
-WSL_JSON_OUT=$(WSL_DISTRO_NAME=Ubuntu "$STATUS_SCRIPT" --json 2>/dev/null || true)
+begin_test "doctor.sh detects WSL"
+WSL_JSON_OUT=$(WSL_DISTRO_NAME=Ubuntu "$DOCTOR_SCRIPT" --json 2>/dev/null || true)
 assert_contains "$WSL_JSON_OUT" '"platform": "Windows Subsystem for Linux"' "WSL platform identified"
 
-begin_test "status.sh full report runs without crashing"
-begin_test "status.sh full report runs without crashing"
-if "$STATUS_SCRIPT" &>/dev/null; then
-    pass "status.sh exited cleanly (no failures detected)"
+begin_test "doctor.sh full report runs without crashing"
+begin_test "doctor.sh full report runs without crashing"
+if "$DOCTOR_SCRIPT" &>/dev/null; then
+    pass "doctor.sh exited cleanly (no failures detected)"
 else
-    pass "status.sh ran and reported some warnings/failures (OK for test)"
+    pass "doctor.sh ran and reported some warnings/failures (OK for test)"
 fi
 
 # ============================================================================

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# status.sh - Environment Configuration Settings & Health Report
+# doctor.sh - Environment Configuration Settings & Health Report
 # Inspects and reports the health of developer tools, dotfiles, and paths.
 # ============================================================================
 
@@ -26,7 +26,7 @@ if [ "$1" = "--json" ]; then
 elif [ "$1" = "--summary" ] || [ "$1" = "-s" ]; then
     MODE="summary"
 elif [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
-    echo "Usage: ./status.sh [OPTIONS]"
+    echo "Usage: ./doctor.sh [OPTIONS]"
     echo ""
     echo "Options:"
     echo "  --json       Output status in JSON format"
@@ -71,8 +71,6 @@ fi
 PLATFORM="Generic Linux VM"
 if [ -n "$CODESPACES" ] || [ -d "/workspaces" ]; then
     PLATFORM="GitHub Codespaces"
-elif [ -n "$CLOUD_SHELL" ] || [ -f "$TARGET_HOME/.cloudshell/no-apt-get-warning" ]; then
-    PLATFORM="Google Cloud Shell"
 elif [ -n "$WSL_DISTRO_NAME" ] || { [ -r /proc/sys/kernel/osrelease ] && grep -qiE '(microsoft|wsl)' /proc/sys/kernel/osrelease; }; then
     PLATFORM="Windows Subsystem for Linux"
 elif [ -f /etc/lsb-release ] && grep -qi "chromeos" /etc/lsb-release 2>/dev/null; then
@@ -112,7 +110,7 @@ TOOL_RESULTS+=("$(check_tool timew "$TARGET_HOME/.local/bin/timew" "--version")"
 TOOL_RESULTS+=("$(check_tool tb "$TARGET_HOME/.npm-global/bin/tb" "--version")")
 TOOL_RESULTS+=("$(check_tool ghq "$TARGET_HOME/.local/bin/ghq" "--version")")
 TOOL_RESULTS+=("$(check_tool fzf "$TARGET_HOME/.local/bin/fzf" "--version")")
-TOOL_RESULTS+=("$(check_tool vim "" "-v")")
+TOOL_RESULTS+=("$(check_tool vim "" "--version")")
 TOOL_RESULTS+=("$(check_tool git "" "--version")")
 TOOL_RESULTS+=("$(check_tool gh "" "--version")")
 TOOL_RESULTS+=("$(check_tool node "" "-v")")
@@ -288,7 +286,7 @@ echo ""
 
 # Section 1: System Info
 echo -e "${BOLD}${BLUE}── System & Host Context ──────────────────────────────────────────${RESET}"
-printf "  %-20s %s\n" "Platform:" "${BOLD}$PLATFORM${RESET}"
+printf "  %-20s %b%s%b\n" "Platform:" "$BOLD" "$PLATFORM" "$RESET"
 printf "  %-20s %s\n" "Operating System:" "$OS_NAME ($ARCH_STR)"
 printf "  %-20s %s\n" "Kernel:" "$KERNEL_STR"
 printf "  %-20s %s (%s)\n" "User & Home:" "$TARGET_USER" "$TARGET_HOME"
@@ -312,7 +310,7 @@ for row in "${TOOL_RESULTS[@]}"; do
         FAIL) icon="$FAIL_ICON" ;;
     esac
 
-    printf "  %-17b %-14s %-24s %s\n" "$icon" "${BOLD}$name${RESET}" "$ver" "${GRAY}$path${RESET}"
+    printf "  %b  %b%-14s%b %-24s %b%s%b\n" "$icon" "$BOLD" "$name" "$RESET" "$ver" "$GRAY" "$path" "$RESET"
 done
 echo ""
 
@@ -329,7 +327,7 @@ for row in "${SYNC_RESULTS[@]}"; do
         FAIL) icon="$FAIL_ICON" ;;
     esac
 
-    printf "  %-17b %-22s %s\n" "$icon" "${BOLD}$label${RESET}" "$msg"
+    printf "  %b  %b%-22s%b %s\n" "$icon" "$BOLD" "$label" "$RESET" "$msg"
 done
 echo ""
 
@@ -346,7 +344,7 @@ for row in "${PATH_RESULTS[@]}"; do
         FAIL) icon="$FAIL_ICON" ;;
     esac
 
-    printf "  %-17b %-26s %s\n" "$icon" "${BOLD}$label${RESET}" "$msg"
+    printf "  %b  %b%-26s%b %s\n" "$icon" "$BOLD" "$label" "$RESET" "$msg"
 done
 echo ""
 
@@ -357,7 +355,7 @@ case "$PLUGIN_STATUS" in
     WARN) icon="$WARN_ICON" ;;
     FAIL) icon="$FAIL_ICON" ;;
 esac
-printf "  %-17b %s (%d/%d active)\n" "$icon" "$PLUGIN_MSG" "$VIM_PLUGINS_INSTALLED" "$VIM_PLUGINS_TOTAL"
+printf "  %b  %s (%d/%d active)\n" "$icon" "$PLUGIN_MSG" "$VIM_PLUGINS_INSTALLED" "$VIM_PLUGINS_TOTAL"
 
 if [ "$VIM_PLUGINS_INSTALLED" -gt 0 ]; then
     echo -e "  ${GRAY}Active:${RESET} $(echo "${INSTALLED_PLUGINS[*]}" | tr ' ' ', ')"
