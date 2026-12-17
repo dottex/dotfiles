@@ -4,7 +4,6 @@ A lightweight, fast, and idempotent environment bootstrap system designed to wor
 - 🪟 **Windows Subsystem for Linux (WSL 2)** (Ubuntu / Debian)
 - 🚀 **GitHub Codespaces** (native dotfiles support)
 - 💻 **ChromeOS (Crostini Linux)**
-- ☁️ **Google Cloud Shell** (automatic `.customize_environment`)
 - ⚡ **Ephemeral & Temporary Linux VMs** (Ubuntu / Debian / AWS / GCP)
 
 ---
@@ -53,20 +52,7 @@ cd ~/dotfiles
 source ~/.bashrc
 ```
 
-### 4. Google Cloud Shell
-In Google Cloud Shell, `.customize_environment` runs automatically as `root` every time your environment boots:
-```bash
-# Clone to ~/dotfiles and link the customization script:
-git clone https://github.com/<username>/dotfiles.git ~/dotfiles
-ln -sf ~/dotfiles/.customize_environment ~/.customize_environment
-```
-To run it immediately in Cloud Shell:
-```bash
-sudo ~/.customize_environment
-source ~/.bashrc
-```
-
-### 5. Ephemeral / Temporary Cloud VMs (One-Liner)
+### 4. Ephemeral / Temporary Cloud VMs (One-Liner)
 When spinning up a quick temporary instance on AWS, GCP, or DigitalOcean:
 ```bash
 git clone https://github.com/<username>/dotfiles.git ~/dotfiles && ~/dotfiles/install.sh && source ~/.bashrc
@@ -115,7 +101,6 @@ Prints your current Taskbook list and your Timewarrior summary for today side-by
 ```
 .
 ├── install.sh                  # Main idempotent installer
-├── .customize_environment      # Google Cloud Shell root startup hook
 ├── .vimrc                      # Sensible Vim config with Vimwiki & plugins
 ├── .bash_aliases               # Shell shortcuts, PATH export, and helpers
 └── README.md                   # Documentation and cheat sheet

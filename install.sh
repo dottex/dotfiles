@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================================
 # install.sh - Universal Environment Bootstrap & Dotfiles Installer
-# Compatible with: WSL, ChromeOS, GitHub Codespaces, Google Cloud Shell, Linux VMs
+# Compatible with: WSL, ChromeOS, GitHub Codespaces, Linux VMs
 # ============================================================================
 
 set -e
@@ -32,7 +32,7 @@ if [ "$(id -u)" -eq 0 ]; then
     if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ]; then
         TARGET_USER="$SUDO_USER"
     else
-        # Try to find UID 1000 user (standard on Cloud Shell, Codespaces, Crostini)
+        # Try to find UID 1000 user (standard on Codespaces and Crostini)
         TARGET_USER=$(getent passwd | awk -F: '$3 == 1000 {print $1}')
         if [ -z "$TARGET_USER" ]; then
             TARGET_USER=$(whoami)
@@ -331,7 +331,7 @@ if [ "$IS_ROOT" = true ] && [ "$TARGET_USER" != "root" ]; then
 fi
 
 # Ensure helper scripts have execute permissions
-chmod +x "$SCRIPT_DIR/status.sh" "$SCRIPT_DIR/tests/run_tests.sh" 2>/dev/null || true
+chmod +x "$SCRIPT_DIR/doctor.sh" "$SCRIPT_DIR/tests/run_tests.sh" 2>/dev/null || true
 
 # ----------------------------------------------------------------------------
 # 9. Summary Banner

@@ -36,17 +36,17 @@ jobs:
 
       - name: Run automated test suite
         run: |
-          chmod +x dotfiles/tests/run_tests.sh dotfiles/tests/test_helpers.sh dotfiles/status.sh
+          chmod +x dotfiles/tests/run_tests.sh dotfiles/tests/test_helpers.sh dotfiles/doctor.sh
           dotfiles/tests/run_tests.sh
 
       - name: Run status report (full)
         run: |
-          dotfiles/status.sh || true
+          dotfiles/doctor.sh || true
 
       - name: Run status report (JSON)
         run: |
-          dotfiles/status.sh --json
+          dotfiles/doctor.sh --json
 
       - name: Run status report (summary)
         run: |
-          dotfiles/status.sh --summary
+          dotfiles/doctor.sh --summary
