@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================================
 # install.sh - Universal Environment Bootstrap & Dotfiles Installer
-# Compatible with: ChromeOS, GitHub Codespaces, Google Cloud Shell, Linux VMs
+# Compatible with: WSL, ChromeOS, GitHub Codespaces, Google Cloud Shell, Linux VMs
 # ============================================================================
 
 set -e
@@ -115,7 +115,7 @@ fi
 log_info "Setting up directories in $TARGET_HOME..."
 mkdir -p "$TARGET_HOME/.local/bin"
 mkdir -p "$TARGET_HOME/.vim/pack/plugins/start"
-mkdir -p "$TARGET_HOME/vimwiki"
+mkdir -p "$TARGET_HOME/wiki"
 
 # Pre-initialize Timewarrior configuration so it doesn't block on first-run prompt
 mkdir -p "$TARGET_HOME/.config/timewarrior/extensions"
@@ -327,7 +327,7 @@ if [ "$IS_ROOT" = true ] && [ "$TARGET_USER" != "root" ]; then
         "$TARGET_HOME/.vimrc" \
         "$TARGET_HOME/.bash_aliases" \
         "$TARGET_HOME/.tmux.conf" \
-        "$TARGET_HOME/vimwiki" 2>/dev/null || true
+        "$TARGET_HOME/wiki" 2>/dev/null || true
 fi
 
 # Ensure helper scripts have execute permissions
@@ -348,7 +348,7 @@ echo -e "  - ${BOLD}Taskbook:${RESET}     $(command -v tb &>/dev/null && tb --ve
 echo -e "  - ${BOLD}ghq:${RESET}          $([ -f "$TARGET_HOME/.local/bin/ghq" ] && "$TARGET_HOME/.local/bin/ghq" --version 2>&1 | head -n 1 || echo 'Installed')"
 echo -e "  - ${BOLD}fzf:${RESET}          $(command -v fzf &>/dev/null && fzf --version 2>&1 | head -n 1 || ([ -f "$TARGET_HOME/.local/bin/fzf" ] && "$TARGET_HOME/.local/bin/fzf" --version 2>&1 | head -n 1) || echo 'Installed')"
 echo -e "  - ${BOLD}Vim Plugins:${RESET}  $(ls -1 "$VIM_PACK_DIR" 2>/dev/null | wc -l) plugins in ~/.vim/pack/plugins/start"
-echo -e "  - ${BOLD}Vimwiki:${RESET}      Configured with Markdown syntax (~/vimwiki/)"
+echo -e "  - ${BOLD}Vimwiki:${RESET}      Configured with Markdown syntax (~/wiki/)"
 echo -e "  - ${BOLD}Shell Helpers:${RESET} env-status, test-env, today, wiki, tw, tb"
 echo -e "  - ${BOLD}tmux:${RESET}         ~/.tmux.conf installed (run: tmux source ~/.tmux.conf)"
 echo ""

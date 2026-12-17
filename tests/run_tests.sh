@@ -251,6 +251,10 @@ assert_contains "$JSON_OUT" '"health"' "JSON has health section"
 begin_test "status.sh JSON contains 'tools' key"
 assert_contains "$JSON_OUT" '"tools"' "JSON has tools section"
 
+begin_test "status.sh detects WSL"
+WSL_JSON_OUT=$(WSL_DISTRO_NAME=Ubuntu "$STATUS_SCRIPT" --json 2>/dev/null || true)
+assert_contains "$WSL_JSON_OUT" '"platform": "Windows Subsystem for Linux"' "WSL platform identified"
+
 begin_test "status.sh full report runs without crashing"
 begin_test "status.sh full report runs without crashing"
 if "$STATUS_SCRIPT" &>/dev/null; then

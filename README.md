@@ -1,6 +1,7 @@
 # Universal Fast Development Environment & Dotfiles
 
 A lightweight, fast, and idempotent environment bootstrap system designed to work seamlessly across:
+- 🪟 **Windows Subsystem for Linux (WSL 2)** (Ubuntu / Debian)
 - 🚀 **GitHub Codespaces** (native dotfiles support)
 - 💻 **ChromeOS (Crostini Linux)**
 - ☁️ **Google Cloud Shell** (automatic `.customize_environment`)
@@ -10,34 +11,40 @@ A lightweight, fast, and idempotent environment bootstrap system designed to wor
 
 ## 📦 What's Included
 
-| Component | Tool / Feature | Details |
+| Component | Installed tools and configuration files | Details |
 | :--- | :--- | :--- |
-| **Time Tracking** | [Timewarrior](https://timewarrior.net/) (`timew`, `tw`) | Command-line time tracking |
-| **Tasks & Notes** | [Taskbook](https://github.com/klaussinani/taskbook) (`tb`) | Minimalist terminal task & note manager |
-| **Repo Manager** | [ghq](https://github.com/x-motemen/ghq) | Manage remote repository clones locally |
-| **Editor** | Vim with native packages | Fast, modern `.vimrc` configuration |
-| **Vim Plugins** | [vim-wakatime](https://github.com/wakatime/vim-wakatime) | Automatic coding time metrics |
-| | [vimwiki](https://github.com/vimwiki/vimwiki) | Personal wiki with **Markdown syntax** (`~/vimwiki/`) |
-| | [vim-surround](https://github.com/tpope/vim-surround) | Quoting/parenthesizing mappings (`ys`, `cs`, `ds`) |
-| | [vim-commentary](https://github.com/tpope/vim-commentary) | Comment toggling (`gcc`, `gc`) |
-| | [vim-fugitive](https://github.com/tpope/vim-fugitive) | Git integration inside Vim |
-| | [vim-sensible](https://github.com/tpope/vim-sensible) | Universal sensible defaults |
-| | [vim-repeat](https://github.com/tpope/vim-repeat) | Extended `.` repeat for plugin maps |
-| **Node / NVM** | Auto-Detects NVM vs System Node | Zero permission conflicts (`~/.npm-global` for system Node, clean prefix for NVM) |
-| **Shell Aliases** | `.bash_aliases` | PATH configuration, git shortcuts, `today`, `wiki` helpers |
+| **System utilities** | `timew` (Timewarrior), `fzf`, `git`, `curl`, `wget`, `unzip`, `vim` | Installed from apt when missing |
+| **Tasks & Notes** | `tb` (Taskbook) | Installed globally with npm |
+| **Repo Manager** | `ghq` | Installed to `~/.local/bin` |
+| **Node / NPM** | `node`, `npm` | Uses active NVM when detected; system Node uses `~/.npm-global` for global packages |
+| **Vim** | `~/.vimrc` | Copied from the repository; configures editor behavior, fzf mappings, and Vimwiki |
+| **Vim plugins** | `~/.vim/pack/plugins/start/{vim-sensible,vim-surround,vim-commentary,vim-fugitive,vim-repeat,vimwiki,vim-wakatime,fzf,fzf.vim}` | Installed as native Vim packages |
+| **Bash** | `~/.bash_aliases`, updates to `~/.bashrc` and `~/.profile` | Aliases/helpers, PATH setup, and sourcing `.bash_aliases` |
+| **tmux** | `~/.tmux.conf` | Copied from the repository; standalone visual and terminal configuration |
+| **Timewarrior** | `~/.config/timewarrior/`, `~/.local/share/timewarrior/data/` | Config and data directories initialized |
+| **Vimwiki** | `~/wiki/` | Markdown wiki directory initialized by the installer |
 
 ---
 
 ## 🚀 Quick Start / Installation
 
-### 1. GitHub Codespaces
+### 1. Windows Subsystem for Linux (WSL 2)
+Use an Ubuntu or Debian WSL distribution. Run these commands inside the Linux shell (not PowerShell):
+```bash
+git clone https://github.com/<username>/dotfiles.git ~/dotfiles
+cd ~/dotfiles
+./install.sh
+source ~/.bashrc
+```
+
+### 2. GitHub Codespaces
 GitHub Codespaces automatically discovers and installs dotfiles repositories:
 1. Push this repository to GitHub (e.g. `github.com/<username>/dotfiles`).
 2. In your GitHub account settings, go to **Settings > Codespaces > Dotfiles**.
 3. Select your dotfiles repository and enable **"Automatically install dotfiles"**.
 4. Every new Codespace you launch will automatically run `install.sh`.
 
-### 2. ChromeOS (Crostini Linux) & Local Machines
+### 3. ChromeOS (Crostini Linux) & Local Machines
 Clone and run the installer:
 ```bash
 git clone https://github.com/<username>/dotfiles.git ~/dotfiles
@@ -46,7 +53,7 @@ cd ~/dotfiles
 source ~/.bashrc
 ```
 
-### 3. Google Cloud Shell
+### 4. Google Cloud Shell
 In Google Cloud Shell, `.customize_environment` runs automatically as `root` every time your environment boots:
 ```bash
 # Clone to ~/dotfiles and link the customization script:
@@ -59,7 +66,7 @@ sudo ~/.customize_environment
 source ~/.bashrc
 ```
 
-### 4. Ephemeral / Temporary Cloud VMs (One-Liner)
+### 5. Ephemeral / Temporary Cloud VMs (One-Liner)
 When spinning up a quick temporary instance on AWS, GCP, or DigitalOcean:
 ```bash
 git clone https://github.com/<username>/dotfiles.git ~/dotfiles && ~/dotfiles/install.sh && source ~/.bashrc
@@ -90,7 +97,7 @@ tw track 9am - 11am Project # Track a past block of time
 ```
 
 ### Vim & Vimwiki
-- Run `wiki` or inside Vim press `<Leader>ww` (Space + w + w) to open your personal wiki index at `~/vimwiki/index.md`.
+- Run `wiki` or inside Vim press `<Leader>ww` (Space + w + w) to open your personal wiki index at `~/wiki/index.md`.
 - Press `Enter` on any text `[[Topic]]` to jump to or create that note.
 - `gcc` in normal mode or `gc` in visual mode toggles comments (via `vim-commentary`).
 - `ysiw"` surrounds the current word in quotes (via `vim-surround`).

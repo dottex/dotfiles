@@ -68,16 +68,16 @@ nnoremap <silent> <leader>h :History<CR>
 nnoremap <silent> <leader>l :BLines<CR>
 
 " --- Vimwiki Configuration ---
-" Configured to use Markdown syntax and store wikis in ~/vimwiki
+" Configured to use Markdown syntax and store wikis in ~/wiki
 let g:vimwiki_list = [{
-    \ 'path': '~/vimwiki/',
+    \ 'path': '~/wiki/',
     \ 'syntax': 'markdown',
     \ 'ext': '.md',
     \ 'auto_toc': 1,
     \ 'auto_tags': 1,
     \ 'auto_generate_tags': 1
 \ }]
-let g:vimwiki_global_ext = 0  " Only consider files inside ~/vimwiki as wiki files
+let g:vimwiki_global_ext = 0  " Only consider files inside ~/wiki as wiki files
 
 " --- Statusline (Minimalist & Informative) ---
 set statusline=
