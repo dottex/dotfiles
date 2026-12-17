@@ -73,6 +73,8 @@ if [ -n "$CODESPACES" ] || [ -d "/workspaces" ]; then
     PLATFORM="GitHub Codespaces"
 elif [ -n "$CLOUD_SHELL" ] || [ -f "$TARGET_HOME/.cloudshell/no-apt-get-warning" ]; then
     PLATFORM="Google Cloud Shell"
+elif [ -n "$WSL_DISTRO_NAME" ] || { [ -r /proc/sys/kernel/osrelease ] && grep -qiE '(microsoft|wsl)' /proc/sys/kernel/osrelease; }; then
+    PLATFORM="Windows Subsystem for Linux"
 elif [ -f /etc/lsb-release ] && grep -qi "chromeos" /etc/lsb-release 2>/dev/null; then
     PLATFORM="ChromeOS (Crostini)"
 elif [ -d "/dev/cpt" ] || [ -f "/usr/bin/sommelier" ]; then
@@ -147,10 +149,10 @@ else
 fi
 
 # Vimwiki directory check
-if [ -d "$TARGET_HOME/vimwiki" ]; then
-    SYNC_RESULTS+=("PASS|Vimwiki Folder|~/vimwiki exists")
+if [ -d "$TARGET_HOME/wiki" ]; then
+    SYNC_RESULTS+=("PASS|Vimwiki Folder|~/wiki exists")
 else
-    SYNC_RESULTS+=("WARN|Vimwiki Folder|~/vimwiki not created yet")
+    SYNC_RESULTS+=("WARN|Vimwiki Folder|~/wiki not created yet")
 fi
 
 # ----------------------------------------------------------------------------

@@ -43,8 +43,8 @@ alias gl='git log --oneline --graph --decorate -n 15'
 # Quick helper functions
 # Quick open Vimwiki
 wiki() {
-    mkdir -p "$HOME/vimwiki"
-    vim "$HOME/vimwiki/index.md"
+    mkdir -p "$HOME/wiki"
+    vim "$HOME/wiki/index.md"
 }
 
 # Environment Configuration Status Report
