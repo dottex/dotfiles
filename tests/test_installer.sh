@@ -71,7 +71,14 @@ case "${0##*/}" in
         fi
         exit 1
         ;;
-    git|curl|chown)
+    git)
+        if [ "$1" = hash-object ] || { [ "$1" = -c ] && [ "$3" = -C ] && [ "$5" = log ]; }; then
+            exec /usr/bin/git "$@"
+        fi
+        printf 'git %s\n' "$*" >> "$TEST_LOG"
+        exit 1
+        ;;
+    curl|chown)
         printf '%s %s\n' "${0##*/}" "$*" >> "$TEST_LOG"
         exit 1
         ;;
@@ -115,7 +122,8 @@ grep -qx 'original vim' "$TEST_HOME/.vimrc.backup.20000101000000"
 grep -qx 'original tmux' "$TEST_HOME/.tmux.conf.backup.20000101000000"
 grep -qx 'untouched bash' "$TEST_HOME/.bashrc"
 test ! -e "$TEST_HOME/wiki"
-test ! -e "$TEST_HOME/.local"
+test ! -e "$TEST_HOME/.local/bin"
+test -f "$TEST_HOME/.local/state/dotfiles/checksums"
 test ! -s "$TEST_LOG"
 
 run_install --only vimrc,tmux > /dev/null
@@ -333,6 +341,274 @@ test ! -e "$TEST_HOME/.vimrc"
 test ! -e "$TEST_HOME/.bash_aliases"
 test ! -s "$TEST_LOG"
 
+new_home managed-updates
+REPO_COPY="$TMP_DIR/repo-copy"
+mkdir -p "$REPO_COPY"
+cp "$REPO_DIR/install.sh" "$REPO_DIR/.vimrc" "$REPO_DIR/.tmux.conf" "$REPO_DIR/.bash_aliases" "$REPO_COPY/"
+run_copy_install() {
+    (cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$REPO_COPY/install.sh" "$@")
+}
+
+run_copy_install --only vimrc,tmux > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+test -f "$TEST_HOME/.local/state/dotfiles/checksums"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+
+# Repo updates .vimrc -> dry-run reports no backup needed, install replaces without backup
+printf '\n" repo update v2\n' >> "$REPO_COPY/.vimrc"
+before=$(find "$TEST_HOME" -printf '%P %m %s %T@ %l\n' | sort)
+run_copy_install --only vimrc --dry-run > "$TMP_DIR/managed-preview"
+after=$(find "$TEST_HOME" -printf '%P %m %s %T@ %l\n' | sort)
+test "$before" = "$after"
+grep -q 'Would update managed \.vimrc.*no backup needed' "$TMP_DIR/managed-preview"
+
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+
+# Second consecutive repo update still skips backup (checksum updated)
+printf '\n" repo update v3\n' >> "$REPO_COPY/.vimrc"
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+
+# Local user edit -> dry-run reports backup, install creates backup
+printf '\n" local user edit\n' >> "$TEST_HOME/.vimrc"
+run_copy_install --only vimrc --dry-run > "$TMP_DIR/local-preview"
+grep -q 'Would back up .*\.vimrc' "$TMP_DIR/local-preview"
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+grep -q '" local user edit' "$TEST_HOME/.vimrc.backup.20000101000000"
+
+new_home managed-sync-register
+cp "$REPO_COPY/.tmux.conf" "$TEST_HOME/.tmux.conf"
+run_copy_install --only tmux > /dev/null
+test -f "$TEST_HOME/.local/state/dotfiles/checksums"
+printf '\n# repo tmux update\n' >> "$REPO_COPY/.tmux.conf"
+run_copy_install --only tmux > /dev/null
+cmp "$REPO_COPY/.tmux.conf" "$TEST_HOME/.tmux.conf"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+
+new_home managed-git-history
+GIT_REPO="$TMP_DIR/git-repo"
+mkdir -p "$GIT_REPO"
+cp "$REPO_DIR/install.sh" "$GIT_REPO/"
+printf '" vimrc v1\n' > "$GIT_REPO/.vimrc"
+/usr/bin/git -C "$GIT_REPO" init -q
+/usr/bin/git -C "$GIT_REPO" config user.name testuser
+/usr/bin/git -C "$GIT_REPO" config user.email test@example.invalid
+/usr/bin/git -C "$GIT_REPO" add install.sh .vimrc
+/usr/bin/git -C "$GIT_REPO" commit -q -m "initial"
+printf '" vimrc v2\n' > "$GIT_REPO/.vimrc"
+/usr/bin/git -C "$GIT_REPO" add .vimrc
+/usr/bin/git -C "$GIT_REPO" commit -q -m "update vimrc"
+
+# Existing file matching older git commit (no checksums file yet) -> no backup
+printf '" vimrc v1\n' > "$TEST_HOME/.vimrc"
+(cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$GIT_REPO/install.sh" --only vimrc --dry-run) > "$TMP_DIR/git-preview"
+grep -q 'Would update managed \.vimrc.*no backup needed' "$TMP_DIR/git-preview"
+test ! -e "$TEST_HOME/.local"
+(cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$GIT_REPO/install.sh" --only vimrc) > /dev/null
+cmp "$GIT_REPO/.vimrc" "$TEST_HOME/.vimrc"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+test -f "$TEST_HOME/.local/state/dotfiles/checksums"
+
+# Symlink pointing to an old git-managed file still gets backed up as a symlink
+new_home managed-symlink
+printf '" vimrc v1\n' > "$TMP_DIR/v1-target"
+ln -s "$TMP_DIR/v1-target" "$TEST_HOME/.vimrc"
+(cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$GIT_REPO/install.sh" --only vimrc) > /dev/null
+test ! -L "$TEST_HOME/.vimrc"
+test -L "$TEST_HOME/.vimrc.backup.20000101000000"
+grep -qx '" vimrc v1' "$TMP_DIR/v1-target"
+
+# Symlinked checksums file is never overwritten
+new_home state-symlink
+mkdir -p "$TEST_HOME/.local/state/dotfiles"
+printf 'keep external\n' > "$TMP_DIR/ext-state"
+ln -s "$TMP_DIR/ext-state" "$TEST_HOME/.local/state/dotfiles/checksums"
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+test -L "$TEST_HOME/.local/state/dotfiles/checksums"
+grep -qx 'keep external' "$TMP_DIR/ext-state"
+
+# Missing sha256sum/shasum falls back safely to backup without failing
+new_home no-sha256
+printf 'old content\n' > "$TEST_HOME/.vimrc"
+command() {
+    if [ "$1" = -v ] && { [ "$2" = sha256sum ] || [ "$2" = shasum ]; }; then
+        return 1
+    fi
+    builtin command "$@"
+}
+export -f command
+run_copy_install --only vimrc > /dev/null
+unset -f command
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+grep -qx 'old content' "$TEST_HOME/.vimrc.backup.20000101000000"
+
+# Multi-dotfile checksum preservation, no duplicates, idempotent rerun, and repo rollback
+new_home managed-multi
+run_copy_install --only vimrc,tmux,bash > /dev/null
+tmux_entry=$(grep ' \.tmux\.conf$' "$TEST_HOME/.local/state/dotfiles/checksums")
+aliases_entry=$(grep ' \.bash_aliases$' "$TEST_HOME/.local/state/dotfiles/checksums")
+cp "$REPO_COPY/.vimrc" "$TMP_DIR/vimrc-before-update"
+printf '\n" multi update\n' >> "$REPO_COPY/.vimrc"
+run_copy_install --only vimrc > /dev/null
+test "$(grep -c ' \.vimrc$' "$TEST_HOME/.local/state/dotfiles/checksums")" -eq 1
+grep -qxF "$tmux_entry" "$TEST_HOME/.local/state/dotfiles/checksums"
+grep -qxF "$aliases_entry" "$TEST_HOME/.local/state/dotfiles/checksums"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+
+# Idempotent rerun does not rewrite checksums file
+before_state=$(find "$TEST_HOME/.local/state/dotfiles/checksums" -printf '%s %T@\n')
+run_copy_install --only vimrc > /dev/null
+after_state=$(find "$TEST_HOME/.local/state/dotfiles/checksums" -printf '%s %T@\n')
+test "$before_state" = "$after_state"
+
+# Repo rollback (revert .vimrc back to previous content) updates without backup
+cp "$TMP_DIR/vimrc-before-update" "$REPO_COPY/.vimrc"
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+
+# .bash_aliases managed update & dry-run preview vs local edit
+new_home managed-bash-aliases
+printf 'original bashrc\n' > "$TEST_HOME/.bashrc"
+run_copy_install --only bash > /dev/null
+rm -f "$TEST_HOME/.bashrc.backup."*
+printf '\n# repo aliases update\n' >> "$REPO_COPY/.bash_aliases"
+run_copy_install --only bash --dry-run > "$TMP_DIR/bash-managed-preview"
+grep -q 'Would update managed \.bash_aliases.*no backup needed' "$TMP_DIR/bash-managed-preview"
+run_copy_install --only bash > /dev/null
+cmp "$REPO_COPY/.bash_aliases" "$TEST_HOME/.bash_aliases"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+printf '\n# local aliases edit\n' >> "$TEST_HOME/.bash_aliases"
+run_copy_install --only bash > /dev/null
+cmp "$REPO_COPY/.bash_aliases" "$TEST_HOME/.bash_aliases"
+grep -q '# local aliases edit' "$TEST_HOME/.bash_aliases.backup.20000101000000"
+test -z "$(find "$TEST_HOME" -name '.bashrc.backup.*' -print)"
+
+# Cross-dotfile isolation: committed .tmux.conf content inside ~/.vimrc must NOT count as managed .vimrc
+new_home managed-cross-file
+GIT_CROSS="$TMP_DIR/git-cross"
+mkdir -p "$GIT_CROSS"
+cp "$REPO_DIR/install.sh" "$GIT_CROSS/"
+printf '" real vimrc\n' > "$GIT_CROSS/.vimrc"
+printf '# real tmux\n' > "$GIT_CROSS/.tmux.conf"
+/usr/bin/git -C "$GIT_CROSS" init -q
+/usr/bin/git -C "$GIT_CROSS" config user.name testuser
+/usr/bin/git -C "$GIT_CROSS" config user.email test@example.invalid
+/usr/bin/git -C "$GIT_CROSS" add install.sh .vimrc .tmux.conf
+/usr/bin/git -C "$GIT_CROSS" commit -q -m "initial"
+cp "$GIT_CROSS/.tmux.conf" "$TEST_HOME/.vimrc"
+(cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$GIT_CROSS/install.sh" --only vimrc) > /dev/null
+cmp "$GIT_CROSS/.vimrc" "$TEST_HOME/.vimrc"
+grep -qx '# real tmux' "$TEST_HOME/.vimrc.backup.20000101000000"
+
+# Empty 0-byte target file is treated as unmanaged and backed up
+new_home managed-empty-file
+: > "$TEST_HOME/.vimrc"
+(cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$GIT_CROSS/install.sh" --only vimrc) > /dev/null
+cmp "$GIT_CROSS/.vimrc" "$TEST_HOME/.vimrc"
+test -f "$TEST_HOME/.vimrc.backup.20000101000000"
+test ! -s "$TEST_HOME/.vimrc.backup.20000101000000"
+
+# Corrupted / malformed checksums file triggers safe backup and self-heals
+new_home managed-corrupt-state
+mkdir -p "$TEST_HOME/.local/state/dotfiles"
+printf 'not-a-valid-hash  .vimrc\ngarbage line with extra fields\n\n' > "$TEST_HOME/.local/state/dotfiles/checksums"
+printf 'existing vim\n' > "$TEST_HOME/.vimrc"
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+grep -qx 'existing vim' "$TEST_HOME/.vimrc.backup.20000101000000"
+grep -qE '^[0-9a-f]{64}  \.vimrc$' "$TEST_HOME/.local/state/dotfiles/checksums"
+
+# Invalid state directory / ancestor symlink / file / dir-at-checksums are safely skipped
+new_home state-dir-symlink
+mkdir -p "$TMP_DIR/ext-state-dir" "$TEST_HOME/.local/state"
+ln -s "$TMP_DIR/ext-state-dir" "$TEST_HOME/.local/state/dotfiles"
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+test -z "$(find "$TMP_DIR/ext-state-dir" -mindepth 1 -print)"
+
+new_home state-parent-symlink
+mkdir -p "$TMP_DIR/ext-parent-dir" "$TEST_HOME/.local"
+ln -s "$TMP_DIR/ext-parent-dir" "$TEST_HOME/.local/state"
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+test -z "$(find "$TMP_DIR/ext-parent-dir" -mindepth 1 -print)"
+
+new_home state-dir-is-file
+mkdir -p "$TEST_HOME/.local/state"
+printf 'keep file\n' > "$TEST_HOME/.local/state/dotfiles"
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+grep -qx 'keep file' "$TEST_HOME/.local/state/dotfiles"
+
+new_home state-checksums-is-dir
+mkdir -p "$TEST_HOME/.local/state/dotfiles/checksums"
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+test -d "$TEST_HOME/.local/state/dotfiles/checksums"
+
+# Failed move during managed update preserves original file and checksum; retry still skips backup
+new_home managed-move-failure
+run_copy_install --only vimrc > /dev/null
+orig_hash=$(grep ' \.vimrc$' "$TEST_HOME/.local/state/dotfiles/checksums")
+cp "$TEST_HOME/.vimrc" "$TMP_DIR/vimrc-orig"
+printf '\n" pending update\n' >> "$REPO_COPY/.vimrc"
+if FAIL_MOVE=true run_copy_install --only vimrc > /dev/null 2>&1; then exit 1; fi
+cmp "$TMP_DIR/vimrc-orig" "$TEST_HOME/.vimrc"
+grep -qxF "$orig_hash" "$TEST_HOME/.local/state/dotfiles/checksums"
+test -z "$(find "$TEST_HOME" -name '*.tmp.*' -print)"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+
+# Shallow git clone without older commit history falls back safely to backup
+new_home managed-shallow-git
+SHALLOW_REPO="$TMP_DIR/shallow-repo"
+/usr/bin/git clone --depth 1 -q "file://$GIT_REPO" "$SHALLOW_REPO"
+printf '" vimrc v1\n' > "$TEST_HOME/.vimrc"
+(cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$SHALLOW_REPO/install.sh" --only vimrc) > /dev/null
+cmp "$SHALLOW_REPO/.vimrc" "$TEST_HOME/.vimrc"
+grep -qx '" vimrc v1' "$TEST_HOME/.vimrc.backup.20000101000000"
+
+# Missing git binary: checksum-tracked update still skips backup; untracked falls back to backup
+new_home managed-no-git
+run_copy_install --only vimrc > /dev/null
+printf '\n" no-git update\n' >> "$REPO_COPY/.vimrc"
+printf 'untracked tmux\n' > "$TEST_HOME/.tmux.conf"
+command() {
+    if [ "$1" = -v ] && [ "$2" = git ]; then return 1; fi
+    builtin command "$@"
+}
+export -f command
+run_copy_install --only vimrc,tmux > /dev/null
+unset -f command
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+cmp "$REPO_COPY/.tmux.conf" "$TEST_HOME/.tmux.conf"
+test -z "$(find "$TEST_HOME" -name '.vimrc.backup.*' -print)"
+grep -qx 'untracked tmux' "$TEST_HOME/.tmux.conf.backup.20000101000000"
+
+# Root mode: dry-run never calls sudo; real managed update writes checksums via sudo as target user
+new_home managed-root
+export TEST_UID=0 SUDO_USER=testuser
+printf '" vimrc v1\n' > "$TEST_HOME/.vimrc"
+(cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$GIT_REPO/install.sh" --only vimrc --dry-run) > "$TMP_DIR/root-managed-preview"
+grep -q 'Would update managed \.vimrc.*no backup needed' "$TMP_DIR/root-managed-preview"
+test ! -s "$TEST_LOG"
+(cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$GIT_REPO/install.sh" --only vimrc) > /dev/null
+cmp "$GIT_REPO/.vimrc" "$TEST_HOME/.vimrc"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+test -f "$TEST_HOME/.local/state/dotfiles/checksums"
+grep -q '^sudo -n -u testuser .*checksums' "$TEST_LOG"
+! grep -q '^chown ' "$TEST_LOG"
+export TEST_UID=1234
+unset SUDO_USER
+
 if command -v python3 >/dev/null; then
     python3 - "$REPO_DIR/install.sh" "$TMP_DIR" <<'PY'
 import os
@@ -377,7 +653,8 @@ for name, args, data, expected, installed in cases:
         raise SystemExit(f"interactive {name} timed out")
     os.close(master)
     files = set(os.listdir(home))
-    if process.returncode != expected or files != ({".vimrc", ".tmux.conf"} if installed else set()):
+    expected_files = {".vimrc", ".tmux.conf", ".local"} if installed else set()
+    if process.returncode != expected or files != expected_files or os.path.exists(os.path.join(home, ".local", "bin")):
         raise SystemExit(f"interactive {name}: exit {process.returncode}, files {files}")
 PY
 fi
