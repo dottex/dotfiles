@@ -59,6 +59,9 @@ assert_bash_syntax "$REPO_DIR/tests/test_doctor.sh"
 begin_test "tests/test_install_devtodo.sh syntax"
 assert_bash_syntax "$REPO_DIR/tests/test_install_devtodo.sh"
 
+begin_test "tests/test_installer.sh syntax"
+assert_bash_syntax "$REPO_DIR/tests/test_installer.sh"
+
 begin_test ".bash_aliases syntax"
 assert_bash_syntax "$REPO_DIR/.bash_aliases"
 
@@ -98,6 +101,13 @@ if [ -x "$REPO_DIR/tests/run_tests.sh" ]; then
     pass "$REPO_DIR/tests/run_tests.sh is executable"
 else
     fail "tests/run_tests.sh is not executable"
+fi
+
+begin_test "installer selection and backups"
+if bash "$SCRIPT_DIR/test_installer.sh"; then
+    pass "installer selection and backup checks passed"
+else
+    fail "installer selection and backup checks failed"
 fi
 
 # ============================================================================
@@ -293,7 +303,7 @@ fi
 
 begin_test "install.sh re-run completes within 15 seconds"
 T_START=$(date +%s)
-if "$REPO_DIR/install.sh" &>/dev/null; then
+if "$REPO_DIR/install.sh" --all --yes &>/dev/null; then
     T_END=$(date +%s)
     DURATION=$((T_END - T_START))
     assert_time_limit 15 "$DURATION" "install.sh re-run"
