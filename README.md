@@ -19,7 +19,7 @@ A lightweight, fast, and idempotent environment bootstrap system designed to wor
 | **Vim** | `~/.vimrc` | Copied from the repository; configures editor behavior, fzf mappings, and Vimwiki |
 | **Vim plugins** | `~/.vim/pack/plugins/start/{vim-sensible,vim-surround,vim-commentary,vim-fugitive,vim-repeat,vimwiki,vim-wakatime,fzf,fzf.vim}` | Installed as native Vim packages |
 | **Bash** | `~/.bash_aliases`, updates to `~/.bashrc` and `~/.profile` | Aliases/helpers, PATH setup, and sourcing `.bash_aliases` |
-| **tmux** | `~/.tmux.conf` | Copied from the repository; standalone visual and terminal configuration |
+| **tmux** | `tmux`, `~/.tmux.conf` | Installed from apt when missing; standalone visual and terminal configuration copied from the repository |
 | **Timewarrior** | `~/.config/timewarrior/`, `~/.local/share/timewarrior/data/` | Config and data directories initialized |
 | **Vimwiki** | `~/wiki/` | Markdown wiki directory initialized by the installer |
 

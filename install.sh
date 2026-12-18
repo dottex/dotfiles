@@ -280,7 +280,7 @@ install_dotfile() {
 }
 
 # ----------------------------------------------------------------------------
-# 2. System Packages (timewarrior, devtodo, git, curl, wget, unzip, vim)
+# 2. System Packages (timewarrior, devtodo, tmux, git, curl, wget, unzip, vim)
 # ----------------------------------------------------------------------------
 if selected tools; then
 # Detect NVM if present in user or system paths
@@ -297,6 +297,7 @@ log_info "Checking system packages..."
 REQUIRED_PACKAGES=()
 command -v timew &>/dev/null || REQUIRED_PACKAGES+=("timewarrior")
 command -v todo &>/dev/null  || REQUIRED_PACKAGES+=("devtodo")
+command -v tmux &>/dev/null  || REQUIRED_PACKAGES+=("tmux")
 command -v fzf &>/dev/null   || REQUIRED_PACKAGES+=("fzf")
 command -v git &>/dev/null   || REQUIRED_PACKAGES+=("git")
 command -v curl &>/dev/null  || REQUIRED_PACKAGES+=("curl")
