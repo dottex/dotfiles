@@ -26,7 +26,7 @@ jobs:
           sudo apt-get install -y -qq timewarrior fzf vim git curl wget unzip nodejs npm
 
       - name: Run install.sh
-        run: bash dotfiles/install.sh
+        run: bash dotfiles/install.sh --all --yes
         env:
           HOME: /home/runner
           USER: runner

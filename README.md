@@ -27,6 +27,20 @@ A lightweight, fast, and idempotent environment bootstrap system designed to wor
 
 ## 🚀 Quick Start / Installation
 
+### Select components
+
+On local systems, `./install.sh` opens an interactive selector with nothing preselected. In Codespaces, it installs everything unattended. Other non-interactive environments must specify `--only` or `--all`.
+
+```bash
+./install.sh --only vimrc,tmux --dry-run  # Preview
+./install.sh --only vimrc,tmux            # Install only these configs
+./install.sh --all --yes                  # Full unattended install
+```
+
+Components are `vimrc`, `tmux`, `bash` (aliases and shell startup files), `tools` (packages and user tools), and `vim-plugins`. Selecting plugins alone requires Git to be installed already. Config-only installs do not install packages or Vim plugins, so some Vim features may be unavailable; `doctor.sh` may report unselected tools as missing.
+
+Changed existing configs receive unique timestamped backups alongside the originals. Unchanged files are not backed up again. Existing symlinks to replaced dotfiles are backed up as links; symlinked shell startup or npm config files that need editing are refused rather than modifying their targets.
+
 ### 1. Windows Subsystem for Linux (WSL 2)
 Use an Ubuntu or Debian WSL distribution. Run these commands inside the Linux shell (not PowerShell):
 ```bash
@@ -55,7 +69,7 @@ source ~/.bashrc
 ### 4. Ephemeral / Temporary Cloud VMs (One-Liner)
 When spinning up a quick temporary instance on AWS, GCP, or DigitalOcean:
 ```bash
-git clone https://github.com/<username>/dotfiles.git ~/dotfiles && ~/dotfiles/install.sh && source ~/.bashrc
+git clone https://github.com/<username>/dotfiles.git ~/dotfiles && ~/dotfiles/install.sh --all --yes && source ~/.bashrc
 ```
 
 ---

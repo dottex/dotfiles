@@ -16,6 +16,9 @@ bash tests/test_doctor.sh
 # Isolated devtodo installer regression checks
 bash tests/test_install_devtodo.sh
 
+# Isolated installer selection and backup checks
+bash tests/test_installer.sh
+
 # Single shell syntax check
 bash -n install.sh
 bash -n doctor.sh
@@ -23,6 +26,7 @@ bash -n tests/run_tests.sh
 bash -n tests/test_helpers.sh
 bash -n tests/test_doctor.sh
 bash -n tests/test_install_devtodo.sh
+bash -n tests/test_installer.sh
 bash -n .bash_aliases
 
 # Status-report smoke checks
@@ -34,13 +38,13 @@ bash -n .bash_aliases
 
 There is no test-name or test-number filter in `tests/run_tests.sh`; run the suite for a complete result or a direct Bash syntax/status command for a focused check. The suite is environment-dependent: it expects the repository dotfiles to be installed under `$HOME`, the listed tools to exist, and Vim plugins to be present. Run `./install.sh` before testing when the target home environment has not been bootstrapped.
 
-The test suite reruns `install.sh` and enforces a 15-second rerun limit, so installation changes must remain idempotent and fast.
+The test suite reruns `install.sh --all --yes` and enforces a 15-second rerun limit, so installation changes must remain idempotent and fast.
 
 CI runs `install.sh` and `tests/run_tests.sh` on `ubuntu-latest` and `ubuntu-22.04` in `.github/workflows/test.yml`.
 
 ## Architecture
 
-- `install.sh` is the main bootstrapper. It detects the target user/home, installs missing Debian packages and user tools, installs Vim plugins, writes shell PATH setup, copies dotfiles into `$HOME`, fixes ownership when run with elevated privileges, and prints a summary.
+- `install.sh` selects components interactively or via `--only`/`--all`; Codespaces defaults to unattended full installation. It detects the target user/home, installs selected tools/plugins, and backs up changed configs before copying or modifying them. `--dry-run` must not mutate the environment.
 - WSL support targets Ubuntu/Debian distributions and uses the same apt-based installer path as other Debian-family environments; `doctor.sh` detects WSL through its environment variable or kernel release string.
 - `.bash_aliases` defines PATH setup, shell/Git shortcuts, `fzf` bindings, and helper functions (`wiki`, `env-status`, `test-env`, `today`).
 - `.vimrc` defines general Vim behavior, native plugin expectations, fzf mappings, and Vimwiki Markdown storage under `~/wiki`.
