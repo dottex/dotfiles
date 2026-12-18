@@ -39,7 +39,7 @@ On local systems, `./install.sh` opens an interactive selector with nothing pres
 
 Components are `vimrc`, `tmux`, `bash` (aliases and shell startup files), `tools` (packages and user tools), and `vim-plugins`. Selecting plugins alone requires Git to be installed already. Config-only installs do not install packages or Vim plugins, so some Vim features may be unavailable; `doctor.sh` may report unselected tools as missing.
 
-Changed existing configs receive unique timestamped backups alongside the originals. Unchanged files are not backed up again. Existing symlinks to replaced dotfiles are backed up as links; symlinked shell startup or npm config files that need editing are refused rather than modifying their targets.
+Unmodified dotfiles previously installed by this repository (verified via SHA-256 checksums stored in `~/.local/state/dotfiles/checksums` or matching a prior committed version in this repository's Git history) are updated directly without creating a backup. Locally modified or unmanaged configs receive unique timestamped backups alongside the originals, and unchanged files are not backed up again. Existing symlinks to replaced dotfiles are always backed up as links; symlinked shell startup or npm config files that need editing are refused rather than modifying their targets.
 
 ### 1. Windows Subsystem for Linux (WSL 2)
 Use an Ubuntu or Debian WSL distribution. Run these commands inside the Linux shell (not PowerShell):

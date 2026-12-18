@@ -177,6 +177,96 @@ run_as_root() {
     fi
 }
 
+MANAGED_STATE_DIR="$TARGET_HOME/.local/state/dotfiles"
+MANAGED_CHECKSUMS_FILE="$MANAGED_STATE_DIR/checksums"
+
+file_sha256() {
+    local file="$1"
+    if command -v sha256sum &>/dev/null; then
+        sha256sum -- "$file" | awk '{print $1}'
+    elif command -v shasum &>/dev/null; then
+        shasum -a 256 -- "$file" | awk '{print $1}'
+    else
+        return 1
+    fi
+}
+
+check_managed_state_paths() {
+    local dir
+    for dir in "$TARGET_HOME/.local" "$TARGET_HOME/.local/state" "$MANAGED_STATE_DIR"; do
+        if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then
+            return 1
+        fi
+    done
+    if [ -L "$MANAGED_CHECKSUMS_FILE" ] || { [ -e "$MANAGED_CHECKSUMS_FILE" ] && [ ! -f "$MANAGED_CHECKSUMS_FILE" ]; }; then
+        return 1
+    fi
+    return 0
+}
+
+get_managed_checksum() {
+    local name="$1"
+    check_managed_state_paths && [ -f "$MANAGED_CHECKSUMS_FILE" ] || return 1
+    awk -v target="$name" 'NF == 2 && $2 == target && $1 ~ /^[0-9a-fA-F]{64}$/ { hash = $1 } END { if (hash != "") print hash }' "$MANAGED_CHECKSUMS_FILE"
+}
+
+is_git_repo_dotfile_version() {
+    local name="$1" target="$2" blob_oid
+    command -v git &>/dev/null || return 1
+    [ -d "$SCRIPT_DIR/.git" ] || [ -f "$SCRIPT_DIR/.git" ] || return 1
+    blob_oid=$(git hash-object -- "$target" 2>/dev/null || true)
+    [ -n "$blob_oid" ] || return 1
+    git -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" log --all -m --raw --no-abbrev --format='' -- "$name" 2>/dev/null |
+        awk -v oid="$blob_oid" '$4 == oid && $4 !~ /^0+$/ { found = 1; exit } END { exit !found }'
+}
+
+is_managed_dotfile() {
+    local source="$1" target="$2" name recorded_hash target_hash
+    [ ! -L "$target" ] && [ -f "$target" ] || return 1
+    name=$(basename "$source")
+    recorded_hash=$(get_managed_checksum "$name" 2>/dev/null || true)
+    if [ -n "$recorded_hash" ]; then
+        target_hash=$(file_sha256 "$target" 2>/dev/null || true)
+        if [ -n "$target_hash" ] && [ "$target_hash" = "$recorded_hash" ]; then
+            return 0
+        fi
+    fi
+    is_git_repo_dotfile_version "$name" "$target"
+}
+
+record_managed_checksum() {
+    local source="$1" name hash existing temp
+    hash=$(file_sha256 "$source" 2>/dev/null || true)
+    [ -n "$hash" ] || return 0
+    name=$(basename "$source")
+    if ! check_managed_state_paths; then
+        log_warn "Skipping managed checksum update; invalid state path: $MANAGED_CHECKSUMS_FILE"
+        return 0
+    fi
+    existing=$(get_managed_checksum "$name" 2>/dev/null || true)
+    if [ "$existing" = "$hash" ]; then
+        return 0
+    fi
+    run_as_target_user mkdir -p "$MANAGED_STATE_DIR" || return 0
+    temp=$(run_as_target_user mktemp "${MANAGED_CHECKSUMS_FILE}.tmp.XXXXXX") || return 0
+    if ! run_as_target_user bash -c '
+        file="$1"; name="$2"; hash="$3"; temp="$4"
+        if [ -f "$file" ]; then
+            awk -v target="$name" "\$2 != target" "$file" > "$temp"
+        else
+            : > "$temp"
+        fi
+        printf "%s  %s\n" "$hash" "$name" >> "$temp"
+    ' _ "$MANAGED_CHECKSUMS_FILE" "$name" "$hash" "$temp"; then
+        run_as_target_user rm -f -- "$temp"
+        return 0
+    fi
+    if ! run_as_target_user mv -fT -- "$temp" "$MANAGED_CHECKSUMS_FILE"; then
+        run_as_target_user rm -f -- "$temp"
+        return 0
+    fi
+}
+
 preview_dotfile() {
     local source="$1" target="$2"
     if [ ! -f "$source" ]; then
@@ -188,7 +278,11 @@ preview_dotfile() {
         log_error "Cannot replace non-file: $target"
         return 1
     elif [ -e "$target" ] || [ -L "$target" ]; then
-        log_info "Would back up $target and copy $(basename "$source")."
+        if is_managed_dotfile "$source" "$target"; then
+            log_info "Would update managed $(basename "$source") at $target (no backup needed)."
+        else
+            log_info "Would back up $target and copy $(basename "$source")."
+        fi
     else
         log_info "Would copy $(basename "$source") to $target."
     fi
@@ -201,7 +295,10 @@ if [ "$DRY_RUN" = true ]; then
         case "$component" in
             vimrc) preview_dotfile "$SCRIPT_DIR/.vimrc" "$TARGET_HOME/.vimrc" ;;
             tmux) preview_dotfile "$SCRIPT_DIR/.tmux.conf" "$TARGET_HOME/.tmux.conf" ;;
-            bash) log_info "Would configure .bash_aliases, .bashrc and .profile, backing up changed files." ;;
+            bash)
+                preview_dotfile "$SCRIPT_DIR/.bash_aliases" "$TARGET_HOME/.bash_aliases"
+                log_info "Would configure .bashrc and .profile, backing up changed files."
+                ;;
             tools) log_info "Would check/install packages and user tools, initialize Timewarrior, and back up changed npm configuration; installed state will be checked during installation." ;;
             vim-plugins) log_info "Would check Git, install missing Vim plugins, and create $TARGET_HOME/wiki." ;;
         esac
@@ -257,18 +354,24 @@ check_destination() {
 }
 
 install_dotfile() {
-    local source="$1" target="$2" temp
+    local source="$1" target="$2" temp managed=false
     [ -f "$source" ] || { log_error "Missing source: $source"; return 1; }
     check_destination "$target"
     if [ -f "$target" ] && cmp -s "$source" "$target"; then
+        if [ ! -L "$target" ]; then
+            record_managed_checksum "$source"
+        fi
         return 0
+    fi
+    if is_managed_dotfile "$source" "$target"; then
+        managed=true
     fi
     temp=$(run_as_target_user mktemp "${target}.tmp.XXXXXX")
     if ! run_as_target_user cp -- "$source" "$temp" || ! run_as_target_user chmod --reference="$source" "$temp"; then
         run_as_target_user rm -f -- "$temp"
         return 1
     fi
-    if { [ -e "$target" ] || [ -L "$target" ]; } && ! backup_file "$target"; then
+    if [ "$managed" = false ] && { [ -e "$target" ] || [ -L "$target" ]; } && ! backup_file "$target"; then
         run_as_target_user rm -f -- "$temp"
         return 1
     fi
@@ -276,7 +379,12 @@ install_dotfile() {
         run_as_target_user rm -f -- "$temp"
         return 1
     fi
-    log_success "Copied $(basename "$source") to $target"
+    record_managed_checksum "$source"
+    if [ "$managed" = true ]; then
+        log_success "Updated managed $(basename "$source") at $target"
+    else
+        log_success "Copied $(basename "$source") to $target"
+    fi
 }
 
 # ----------------------------------------------------------------------------
