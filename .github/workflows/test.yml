@@ -31,6 +31,9 @@ jobs:
           HOME: /home/runner
           USER: runner
 
+      - name: Verify devtodo
+        run: todo --version
+
       - name: Reload PATH
         run: echo "$HOME/.local/bin:$HOME/.npm-global/bin" >> $GITHUB_PATH
 

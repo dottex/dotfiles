@@ -107,6 +107,7 @@ check_tool() {
 # Collect Tool Info
 TOOL_RESULTS=()
 TOOL_RESULTS+=("$(check_tool timew "$TARGET_HOME/.local/bin/timew" "--version")")
+TOOL_RESULTS+=("$(check_tool todo "" "--version")")
 TOOL_RESULTS+=("$(check_tool tb "$TARGET_HOME/.npm-global/bin/tb" "--version")")
 TOOL_RESULTS+=("$(check_tool ghq "$TARGET_HOME/.local/bin/ghq" "--version")")
 TOOL_RESULTS+=("$(check_tool fzf "$TARGET_HOME/.local/bin/fzf" "--version")")

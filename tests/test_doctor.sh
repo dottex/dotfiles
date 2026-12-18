@@ -5,7 +5,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOCTOR_SCRIPT="$SCRIPT_DIR/../doctor.sh"
 TMP_DIR=$(mktemp -d)
-trap 'rm -f "$TMP_DIR/vim" "$TMP_DIR/vim.log" "$TMP_DIR/tool" "$TMP_DIR/timew" "$TMP_DIR/tb" "$TMP_DIR/ghq" "$TMP_DIR/fzf" "$TMP_DIR/git" "$TMP_DIR/gh" "$TMP_DIR/node" "$TMP_DIR/npm"; rmdir "$TMP_DIR/home" "$TMP_DIR"' EXIT
+trap 'rm -f "$TMP_DIR/vim" "$TMP_DIR/vim.log" "$TMP_DIR/tool" "$TMP_DIR/timew" "$TMP_DIR/todo" "$TMP_DIR/tb" "$TMP_DIR/ghq" "$TMP_DIR/fzf" "$TMP_DIR/git" "$TMP_DIR/gh" "$TMP_DIR/node" "$TMP_DIR/npm"; rmdir "$TMP_DIR/home" "$TMP_DIR"' EXIT
 mkdir "$TMP_DIR/home"
 
 cat > "$TMP_DIR/vim" <<'EOF'
@@ -24,7 +24,7 @@ cat > "$TMP_DIR/tool" <<'EOF'
 echo "test version"
 EOF
 chmod +x "$TMP_DIR/tool"
-for tool in timew tb ghq fzf git gh node npm; do
+for tool in timew todo tb ghq fzf git gh node npm; do
     ln -s "$TMP_DIR/tool" "$TMP_DIR/$tool"
 done
 
@@ -66,11 +66,23 @@ run_status --summary
 
 run_status --json
 [[ "$OUTPUT" == *'"health"'* && "$OUTPUT" == *'"vim_plugins"'* && "$OUTPUT" == *'"VIM test version"'* ]]
+[[ "$OUTPUT" == *'"todo": {"status": "PASS"'* ]]
 [[ "$OUTPUT" != *$'\033'* && "$OUTPUT" != *'\033['* ]]
 platform=$(printf '%s\n' "$OUTPUT" | grep '"platform":')
 
 CLOUD_SHELL=1 run_status --json
 [[ "$(printf '%s\n' "$OUTPUT" | grep '"platform":')" == "$platform" ]]
+
+command() {
+    if [ "$1" = "-v" ] && [ "$2" = "todo" ]; then
+        return 1
+    fi
+    builtin command "$@"
+}
+export -f command
+run_status --json
+[[ "$OUTPUT" == *'"todo": {"status": "FAIL"'* ]]
+unset -f command
 
 HELP_OUTPUT=$(cd "$SCRIPT_DIR/.." && source .bash_aliases && env-status --help)
 [[ "$HELP_OUTPUT" == *"Usage: ./doctor.sh [OPTIONS]"* ]]

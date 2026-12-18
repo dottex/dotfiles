@@ -56,6 +56,9 @@ assert_bash_syntax "$REPO_DIR/tests/test_helpers.sh"
 begin_test "tests/test_doctor.sh syntax"
 assert_bash_syntax "$REPO_DIR/tests/test_doctor.sh"
 
+begin_test "tests/test_install_devtodo.sh syntax"
+assert_bash_syntax "$REPO_DIR/tests/test_install_devtodo.sh"
+
 begin_test ".bash_aliases syntax"
 assert_bash_syntax "$REPO_DIR/.bash_aliases"
 
@@ -113,6 +116,12 @@ assert_dir "$TARGET_HOME/.config/timewarrior"
 
 begin_test "Timewarrior data directory exists"
 assert_dir "$TARGET_HOME/.local/share/timewarrior"
+
+begin_test "devtodo (todo) installed"
+assert_cmd "todo"
+
+begin_test "devtodo version returns output"
+assert_exit_ok "todo --version" "todo --version"
 
 begin_test "taskbook (tb) installed"
 assert_cmd "tb" "$TARGET_HOME/.npm-global/bin/tb"
@@ -274,6 +283,13 @@ fi
 # Test 7: Idempotency & Speed
 # ============================================================================
 section "7. Idempotency Check (install.sh re-run speed)"
+
+begin_test "devtodo installation and rerun"
+if bash "$SCRIPT_DIR/test_install_devtodo.sh"; then
+    pass "devtodo is installed when missing and skipped on rerun"
+else
+    fail "devtodo installer regression checks failed"
+fi
 
 begin_test "install.sh re-run completes within 15 seconds"
 T_START=$(date +%s)

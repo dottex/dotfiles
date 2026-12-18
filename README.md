@@ -13,7 +13,7 @@ A lightweight, fast, and idempotent environment bootstrap system designed to wor
 | Component | Installed tools and configuration files | Details |
 | :--- | :--- | :--- |
 | **System utilities** | `timew` (Timewarrior), `fzf`, `git`, `curl`, `wget`, `unzip`, `vim` | Installed from apt when missing |
-| **Tasks & Notes** | `tb` (Taskbook) | Installed globally with npm |
+| **Tasks & Notes** | `tb` (Taskbook), `todo` (devtodo) | Taskbook is installed with npm; devtodo is installed from apt |
 | **Repo Manager** | `ghq` | Installed to `~/.local/bin` |
 | **Node / NPM** | `node`, `npm` | Uses active NVM when detected; system Node uses `~/.npm-global` for global packages |
 | **Vim** | `~/.vimrc` | Copied from the repository; configures editor behavior, fzf mappings, and Vimwiki |
@@ -71,6 +71,16 @@ tb -c 1             # Check / uncheck task #1
 tb -s 1             # Star / unstar item #1
 tb -d 1             # Delete item #1
 tb -l               # Show by timeline
+```
+
+### Devtodo (`todo`)
+
+Devtodo manages a `.todo` database in the current directory by default.
+
+```bash
+todo                 # Show the current directory's tasks
+todo --add "Review"  # Add a task
+todo --done 1        # Mark task 1 as done
 ```
 
 ### Timewarrior (`tw` / `timew`)

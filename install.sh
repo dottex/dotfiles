@@ -71,7 +71,7 @@ run_as_root() {
 }
 
 # ----------------------------------------------------------------------------
-# 2. System Packages (timewarrior, git, curl, wget, unzip, vim)
+# 2. System Packages (timewarrior, devtodo, git, curl, wget, unzip, vim)
 # ----------------------------------------------------------------------------
 # Detect NVM if present in user or system paths
 for nvm_path in "$TARGET_HOME/.nvm/nvm.sh" "/usr/local/nvm/nvm.sh" "/usr/share/nvm/init-nvm.sh"; do
@@ -86,6 +86,7 @@ log_info "Checking system packages..."
 
 REQUIRED_PACKAGES=()
 command -v timew &>/dev/null || REQUIRED_PACKAGES+=("timewarrior")
+command -v todo &>/dev/null  || REQUIRED_PACKAGES+=("devtodo")
 command -v fzf &>/dev/null   || REQUIRED_PACKAGES+=("fzf")
 command -v git &>/dev/null   || REQUIRED_PACKAGES+=("git")
 command -v curl &>/dev/null  || REQUIRED_PACKAGES+=("curl")
@@ -344,6 +345,7 @@ echo -e "${BOLD}${GREEN}======================================================${
 echo -e "${BOLD}${GREEN} Environment Initialization Complete (${DURATION}s)!${RESET}"
 echo -e "${BOLD}${GREEN}======================================================${RESET}"
 echo -e "  - ${BOLD}Timewarrior:${RESET}  $(command -v timew &>/dev/null && timew --version 2>&1 | head -n 1 || echo 'Installed (restart shell)')"
+echo -e "  - ${BOLD}DevTodo:${RESET}      $(command -v todo &>/dev/null && todo --version 2>&1 | head -n 1 || echo 'Not installed')"
 echo -e "  - ${BOLD}Taskbook:${RESET}     $(command -v tb &>/dev/null && tb --version 2>&1 || ([ -f "$TARGET_HOME/.npm-global/bin/tb" ] && "$TARGET_HOME/.npm-global/bin/tb" --version 2>&1) || echo 'Installed')"
 echo -e "  - ${BOLD}ghq:${RESET}          $([ -f "$TARGET_HOME/.local/bin/ghq" ] && "$TARGET_HOME/.local/bin/ghq" --version 2>&1 | head -n 1 || echo 'Installed')"
 echo -e "  - ${BOLD}fzf:${RESET}          $(command -v fzf &>/dev/null && fzf --version 2>&1 | head -n 1 || ([ -f "$TARGET_HOME/.local/bin/fzf" ] && "$TARGET_HOME/.local/bin/fzf" --version 2>&1 | head -n 1) || echo 'Installed')"
