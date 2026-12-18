@@ -113,6 +113,9 @@ tw track 9am - 11am Project # Track a past block of time
 - `ysiw"` surrounds the current word in quotes (via `vim-surround`).
 - `:G` opens Git status (via `vim-fugitive`).
 
+### tmux
+- Press `Ctrl+b` then `R` (`Shift+R`) inside tmux to reload `~/.tmux.conf` without overriding the default `Ctrl+b, r` (`refresh-client`).
+
 ### Daily Helper Command
 ```bash
 today

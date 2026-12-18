@@ -258,6 +258,21 @@ else
     skip "tmux or ~/.tmux.conf not present"
 fi
 
+begin_test "tmux binds prefix+R to reload .tmux.conf without overriding prefix+r"
+if command -v tmux &>/dev/null && [ -f "$TARGET_HOME/.tmux.conf" ]; then
+    TMUX_SOCK_DIR=$(mktemp -d)
+    chmod 700 "$TMUX_SOCK_DIR"
+    TMUX_KEYS=$(tmux -S "$TMUX_SOCK_DIR/sock" -f /dev/null start-server \; source-file "$TARGET_HOME/.tmux.conf" \; list-keys -T prefix R \; list-keys -T prefix r \; kill-server 2>&1 || true)
+    rm -rf "$TMUX_SOCK_DIR"
+    if printf '%s\n' "$TMUX_KEYS" | grep -qE 'prefix[[:space:]]+R[[:space:]]+source-file.*\.tmux\.conf' && printf '%s\n' "$TMUX_KEYS" | grep -qE 'prefix[[:space:]]+r[[:space:]]+refresh-client'; then
+        pass "prefix+R reloads ~/.tmux.conf and prefix+r keeps refresh-client"
+    else
+        fail "unexpected tmux reload bindings: $TMUX_KEYS"
+    fi
+else
+    skip "tmux or ~/.tmux.conf not present"
+fi
+
 begin_test ".bash_aliases helper behavior"
 if bash "$SCRIPT_DIR/test_bash_aliases.sh"; then
     pass "bash aliases helper checks passed"
