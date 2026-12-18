@@ -51,7 +51,7 @@ case "${0##*/}" in
 esac
 EOF
 chmod +x "$TEST_BIN/mock"
-for tool in id whoami getent sudo apt-get timew fzf git curl wget unzip vim node npm tb ghq; do
+for tool in id whoami getent sudo apt-get timew tmux fzf git curl wget unzip vim node npm tb ghq; do
     ln -s "$TEST_BIN/mock" "$TEST_BIN/$tool"
 done
 

@@ -17,7 +17,15 @@ cat > "$TMP_DIR/bin/mock" <<'EOF'
 case "${0##*/}" in
     id) echo "$TEST_UID" ;;
     whoami) echo testuser ;;
-    getent) printf 'testuser:x:1234:1234::%s:/bin/bash\n' "$TEST_HOME" ;;
+    getent)
+        if [ "$1" = passwd ] && [ "$#" -eq 1 ]; then
+            printf 'uid1000user:x:1000:1000::%s:/bin/bash\n' "$TEST_HOME"
+        elif [ "$1" = passwd ] && [ "$2" = uid1000user ]; then
+            printf 'uid1000user:x:1000:1000::%s:/bin/bash\n' "$TEST_HOME"
+        else
+            printf 'testuser:x:1234:1234::%s:/bin/bash\n' "$TEST_HOME"
+        fi
+        ;;
     date)
         if [ "$1" = +%Y%m%d%H%M%S ]; then echo 20000101000000; else /bin/date "$@"; fi
         ;;
@@ -50,7 +58,20 @@ case "${0##*/}" in
         if [ "${FAIL_MOVE:-}" = true ]; then exit 1; fi
         exec /bin/mv "$@"
         ;;
-    git|apt-get|curl|chown)
+    apt-get)
+        printf 'apt-get %s\n' "$*" >> "$TEST_LOG"
+        if [ "${ALLOW_APT_TMUX:-}" = true ]; then
+            if [ "$1" = install ]; then
+                case " $* " in
+                    *" tmux "*) ln -s "$TEST_ROOT/bin/mock" "$TEST_TMUX_BIN/tmux" ;;
+                    *) exit 1 ;;
+                esac
+            fi
+            exit 0
+        fi
+        exit 1
+        ;;
+    git|curl|chown)
         printf '%s %s\n' "${0##*/}" "$*" >> "$TEST_LOG"
         exit 1
         ;;
@@ -58,7 +79,7 @@ case "${0##*/}" in
 esac
 EOF
 chmod +x "$TMP_DIR/bin/mock"
-for tool in id whoami getent date sudo npm cp mv git apt-get curl chown timew todo fzf wget unzip vim node tb ghq; do
+for tool in id whoami getent date sudo npm cp mv git apt-get curl chown timew todo tmux fzf wget unzip vim node tb ghq; do
     ln -s "$TMP_DIR/bin/mock" "$TMP_DIR/bin/$tool"
 done
 export PATH="$TMP_DIR/bin:$PATH"
@@ -162,11 +183,13 @@ if run_install --only vimrc > /dev/null 2>&1; then exit 1; fi
 test -d "$TEST_HOME/.vimrc"
 
 new_home invalid
-for args in '' '--yes' '--dry-run' '--only' '--only vimrc,,tmux' '--only unknown' '--all --only vimrc'; do
+for args in '' '--yes' '--dry-run' '--only' '--only vimrc,,tmux' '--only ,vimrc' '--only vimrc,' '--only unknown' '--all --only vimrc' '--unknown-flag'; do
     # These are fixed test cases, not user-provided shell input.
     read -r -a arguments <<< "$args"
     if run_install "${arguments[@]}" </dev/null > /dev/null 2>&1; then exit 1; fi
 done
+run_install --help </dev/null > "$TMP_DIR/help-output"
+grep -q '^Usage: ./install.sh' "$TMP_DIR/help-output"
 test -z "$(find "$TEST_HOME" -mindepth 1 -print)"
 test ! -s "$TEST_LOG"
 
@@ -230,6 +253,85 @@ grep -q '^sudo -n -u testuser ' "$TEST_LOG"
 ! grep -q '^chown ' "$TEST_LOG"
 export TEST_UID=1234
 unset SUDO_USER
+
+new_home root-uid1000
+export TEST_UID=0
+unset SUDO_USER
+run_install --only tmux > /dev/null
+cmp "$REPO_DIR/.tmux.conf" "$TEST_HOME/.tmux.conf"
+grep -q '^sudo -n -u uid1000user ' "$TEST_LOG"
+export TEST_UID=1234
+
+new_home tmux-fresh
+run_install --only tmux > /dev/null
+cmp "$REPO_DIR/.tmux.conf" "$TEST_HOME/.tmux.conf"
+test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
+printf '# local tmux tweak\n' >> "$TEST_HOME/.tmux.conf"
+run_install --only tmux > /dev/null
+cmp "$REPO_DIR/.tmux.conf" "$TEST_HOME/.tmux.conf"
+test -f "$TEST_HOME/.tmux.conf.backup.20000101000000"
+run_install --only tmux > /dev/null
+test ! -e "$TEST_HOME/.tmux.conf.backup.20000101000000.1"
+
+new_home tmux-directory
+mkdir "$TEST_HOME/.tmux.conf"
+if run_install --only tmux > /dev/null 2>&1; then exit 1; fi
+test -d "$TEST_HOME/.tmux.conf"
+
+new_home install-tmux
+export TEST_TMUX_BIN="$TMP_DIR/bin-notmux"
+mkdir -p "$TEST_TMUX_BIN"
+for tool in bash date dirname mkdir touch cmp cp grep chmod ls wc head basename uname cut awk ln mktemp mv rm cat find; do
+    ln -s "$(command -v "$tool")" "$TEST_TMUX_BIN/$tool"
+done
+for tool in id whoami getent sudo npm git apt-get curl chown timew todo fzf wget unzip vim node tb ghq; do
+    ln -s "$TMP_DIR/bin/mock" "$TEST_TMUX_BIN/$tool"
+done
+ALLOW_APT_TMUX=true PATH="$TEST_TMUX_BIN" run_install --only tools > /dev/null
+test -x "$TEST_TMUX_BIN/tmux"
+grep -q '^apt-get install .* tmux ' "$TEST_LOG"
+ALLOW_APT_TMUX=true PATH="$TEST_TMUX_BIN" run_install --only tools > /dev/null
+test "$(grep -c '^apt-get install ' "$TEST_LOG")" -eq 1
+unset TEST_TMUX_BIN
+
+new_home no-apt
+command() {
+    if [ "$1" = -v ] && { [ "$2" = tmux ] || [ "$2" = apt-get ]; }; then
+        return 1
+    fi
+    builtin command "$@"
+}
+export -f command
+run_install --only tools > "$TMP_DIR/no-apt-out"
+unset -f command
+grep -q 'apt-get not detected.*tmux' "$TMP_DIR/no-apt-out"
+
+new_home bash-empty
+run_install --only bash > /dev/null
+cmp "$REPO_DIR/.bash_aliases" "$TEST_HOME/.bash_aliases"
+test ! -e "$TEST_HOME/.bashrc"
+test ! -e "$TEST_HOME/.profile"
+
+new_home bash-partial-path
+printf 'export PATH="$HOME/.npm-global/bin:$PATH"\n' > "$TEST_HOME/.bashrc"
+run_install --only bash > /dev/null
+test -f "$TEST_HOME/.bashrc.backup.20000101000000"
+grep -q '\.bash_aliases' "$TEST_HOME/.bashrc"
+test "$(grep -c '\.npm-global/bin' "$TEST_HOME/.bashrc")" -eq 1
+
+new_home bash-partial-aliases
+printf 'if [ -f ~/.bash_aliases ]; then . ~/.bash_aliases; fi\n' > "$TEST_HOME/.bashrc"
+run_install --only bash > /dev/null
+test -f "$TEST_HOME/.bashrc.backup.20000101000000"
+grep -q '\.npm-global/bin' "$TEST_HOME/.bashrc"
+test "$(grep -c '\.bash_aliases' "$TEST_HOME/.bashrc")" -eq 1
+
+new_home codespaces-only
+CODESPACES=true run_install --only tmux </dev/null > /dev/null
+cmp "$REPO_DIR/.tmux.conf" "$TEST_HOME/.tmux.conf"
+test ! -e "$TEST_HOME/.vimrc"
+test ! -e "$TEST_HOME/.bash_aliases"
+test ! -s "$TEST_LOG"
 
 if command -v python3 >/dev/null; then
     python3 - "$REPO_DIR/install.sh" "$TMP_DIR" <<'PY'

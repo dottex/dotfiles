@@ -20,10 +20,17 @@ jobs:
         with:
           path: dotfiles
 
+      - name: Run isolated regression tests
+        run: |
+          bash dotfiles/tests/test_doctor.sh
+          bash dotfiles/tests/test_installer.sh
+          bash dotfiles/tests/test_install_devtodo.sh
+          bash dotfiles/tests/test_bash_aliases.sh
+
       - name: Install dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq timewarrior fzf vim git curl wget unzip nodejs npm
+          sudo apt-get install -y -qq timewarrior tmux fzf vim git curl wget unzip nodejs npm
 
       - name: Run install.sh
         run: bash dotfiles/install.sh --all --yes
@@ -31,8 +38,10 @@ jobs:
           HOME: /home/runner
           USER: runner
 
-      - name: Verify devtodo
-        run: todo --version
+      - name: Verify devtodo and tmux
+        run: |
+          todo --version
+          tmux -V
 
       - name: Reload PATH
         run: echo "$HOME/.local/bin:$HOME/.npm-global/bin" >> $GITHUB_PATH
@@ -44,7 +53,7 @@ jobs:
 
       - name: Run status report (full)
         run: |
-          dotfiles/doctor.sh || true
+          dotfiles/doctor.sh
 
       - name: Run status report (JSON)
         run: |

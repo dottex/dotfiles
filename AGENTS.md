@@ -19,6 +19,9 @@ bash tests/test_install_devtodo.sh
 # Isolated installer selection and backup checks
 bash tests/test_installer.sh
 
+# Isolated bash aliases helper checks
+bash tests/test_bash_aliases.sh
+
 # Single shell syntax check
 bash -n install.sh
 bash -n doctor.sh
@@ -27,6 +30,7 @@ bash -n tests/test_helpers.sh
 bash -n tests/test_doctor.sh
 bash -n tests/test_install_devtodo.sh
 bash -n tests/test_installer.sh
+bash -n tests/test_bash_aliases.sh
 bash -n .bash_aliases
 
 # Status-report smoke checks

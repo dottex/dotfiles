@@ -55,6 +55,27 @@ record_check() {
     esac
 }
 
+json_escape() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    printf '%s' "$s"
+}
+
+json_array() {
+    if [ "$#" -eq 0 ]; then
+        printf '[]'
+        return
+    fi
+    local first=true item
+    printf '['
+    for item in "$@"; do
+        [ "$first" = true ] && first=false || printf ','
+        printf '"%s"' "$(json_escape "$item")"
+    done
+    printf ']'
+}
+
 # ----------------------------------------------------------------------------
 # 1. System & Platform Detection
 # ----------------------------------------------------------------------------
@@ -101,7 +122,7 @@ check_tool() {
         status="WARN" # Installed but not in active PATH
     fi
 
-    echo "$status|$cmd|$resolved_path|$version_str"
+    printf '%s|%s|%s|%s\n' "$status" "$cmd" "$resolved_path" "$version_str"
 }
 
 # Collect Tool Info
@@ -112,6 +133,7 @@ TOOL_RESULTS+=("$(check_tool tb "$TARGET_HOME/.npm-global/bin/tb" "--version")")
 TOOL_RESULTS+=("$(check_tool ghq "$TARGET_HOME/.local/bin/ghq" "--version")")
 TOOL_RESULTS+=("$(check_tool fzf "$TARGET_HOME/.local/bin/fzf" "--version")")
 TOOL_RESULTS+=("$(check_tool vim "" "--version")")
+TOOL_RESULTS+=("$(check_tool tmux "" "-V")")
 TOOL_RESULTS+=("$(check_tool git "" "--version")")
 TOOL_RESULTS+=("$(check_tool gh "" "--version")")
 TOOL_RESULTS+=("$(check_tool node "" "-v")")
@@ -126,32 +148,34 @@ check_dotfile_sync() {
     local label="$3"
 
     if [ ! -f "$target_file" ]; then
-        echo "FAIL|$label|Missing ($target_file not found)"
+        printf 'FAIL|%s|%s|Missing (%s not found)\n' "$label" "$target_file" "$target_file"
     elif [ -f "$repo_file" ] && cmp -s "$target_file" "$repo_file"; then
-        echo "PASS|$label|In sync with repo ($target_file)"
+        printf 'PASS|%s|%s|In sync with repo (%s)\n' "$label" "$target_file" "$target_file"
     elif [ -f "$repo_file" ]; then
-        echo "WARN|$label|Modified locally (differs from repo)"
+        printf 'WARN|%s|%s|Modified locally (differs from repo)\n' "$label" "$target_file"
     else
-        echo "PASS|$label|Exists ($target_file)"
+        printf 'PASS|%s|%s|Exists (%s)\n' "$label" "$target_file" "$target_file"
     fi
 }
 
-SYNC_RESULTS=()
-SYNC_RESULTS+=("$(check_dotfile_sync "$TARGET_HOME/.vimrc" "$SCRIPT_DIR/.vimrc" ".vimrc")")
-SYNC_RESULTS+=("$(check_dotfile_sync "$TARGET_HOME/.bash_aliases" "$SCRIPT_DIR/.bash_aliases" ".bash_aliases")")
+DOTFILE_RESULTS=()
+DOTFILE_RESULTS+=("$(check_dotfile_sync "$TARGET_HOME/.vimrc" "$SCRIPT_DIR/.vimrc" ".vimrc")")
+DOTFILE_RESULTS+=("$(check_dotfile_sync "$TARGET_HOME/.tmux.conf" "$SCRIPT_DIR/.tmux.conf" ".tmux.conf")")
+DOTFILE_RESULTS+=("$(check_dotfile_sync "$TARGET_HOME/.bash_aliases" "$SCRIPT_DIR/.bash_aliases" ".bash_aliases")")
 
+CONFIG_RESULTS=()
 # Timewarrior config check
 if [ -d "$TARGET_HOME/.config/timewarrior" ] && [ -d "$TARGET_HOME/.local/share/timewarrior" ]; then
-    SYNC_RESULTS+=("PASS|Timewarrior Data|Config & Database initialized")
+    CONFIG_RESULTS+=("PASS|Timewarrior Data|Config & Database initialized")
 else
-    SYNC_RESULTS+=("WARN|Timewarrior Data|Missing config/data directory")
+    CONFIG_RESULTS+=("WARN|Timewarrior Data|Missing config/data directory")
 fi
 
 # Vimwiki directory check
 if [ -d "$TARGET_HOME/wiki" ]; then
-    SYNC_RESULTS+=("PASS|Vimwiki Folder|~/wiki exists")
+    CONFIG_RESULTS+=("PASS|Vimwiki Folder|~/wiki exists")
 else
-    SYNC_RESULTS+=("WARN|Vimwiki Folder|~/wiki not created yet")
+    CONFIG_RESULTS+=("WARN|Vimwiki Folder|~/wiki not created yet")
 fi
 
 # ----------------------------------------------------------------------------
@@ -183,15 +207,13 @@ EXPECTED_PLUGINS=("vim-sensible" "vim-surround" "vim-commentary" "vim-fugitive" 
 INSTALLED_PLUGINS=()
 MISSING_PLUGINS=()
 
-if [ -d "$VIM_PACK_DIR" ]; then
-    for p in "${EXPECTED_PLUGINS[@]}"; do
-        if [ -d "$VIM_PACK_DIR/$p" ]; then
-            INSTALLED_PLUGINS+=("$p")
-        else
-            MISSING_PLUGINS+=("$p")
-        fi
-    done
-fi
+for p in "${EXPECTED_PLUGINS[@]}"; do
+    if [ -d "$VIM_PACK_DIR/$p" ]; then
+        INSTALLED_PLUGINS+=("$p")
+    else
+        MISSING_PLUGINS+=("$p")
+    fi
+done
 
 VIM_PLUGINS_TOTAL=${#EXPECTED_PLUGINS[@]}
 VIM_PLUGINS_INSTALLED=${#INSTALLED_PLUGINS[@]}
@@ -210,8 +232,8 @@ fi
 # ----------------------------------------------------------------------------
 # Compute Check Statistics
 # ----------------------------------------------------------------------------
-for row in "${TOOL_RESULTS[@]}" "${SYNC_RESULTS[@]}" "${PATH_RESULTS[@]}"; do
-    st=$(echo "$row" | cut -d'|' -f1)
+for row in "${TOOL_RESULTS[@]}" "${DOTFILE_RESULTS[@]}" "${CONFIG_RESULTS[@]}" "${PATH_RESULTS[@]}"; do
+    IFS='|' read -r st _ <<< "$row"
     record_check "$st"
 done
 record_check "$PLUGIN_STATUS"
@@ -223,13 +245,13 @@ if [ "$MODE" = "json" ]; then
     cat << EOF
 {
   "system": {
-    "hostname": "$HOSTNAME_STR",
-    "os": "$OS_NAME",
-    "kernel": "$KERNEL_STR",
-    "arch": "$ARCH_STR",
-    "user": "$TARGET_USER",
-    "home": "$TARGET_HOME",
-    "platform": "$PLATFORM"
+    "hostname": "$(json_escape "$HOSTNAME_STR")",
+    "os": "$(json_escape "$OS_NAME")",
+    "kernel": "$(json_escape "$KERNEL_STR")",
+    "arch": "$(json_escape "$ARCH_STR")",
+    "user": "$(json_escape "$TARGET_USER")",
+    "home": "$(json_escape "$TARGET_HOME")",
+    "platform": "$(json_escape "$PLATFORM")"
   },
   "health": {
     "total_checks": $TOTAL_CHECKS,
@@ -242,12 +264,21 @@ if [ "$MODE" = "json" ]; then
 $(
     first=true
     for row in "${TOOL_RESULTS[@]}"; do
-        st=$(echo "$row" | cut -d'|' -f1)
-        name=$(echo "$row" | cut -d'|' -f2)
-        path=$(echo "$row" | cut -d'|' -f3)
-        ver=$(echo "$row" | cut -d'|' -f4 | sed 's/"/\\"/g')
+        IFS='|' read -r st name path ver <<< "$row"
         [ "$first" = true ] && first=false || echo ","
-        printf '    "%s": {"status": "%s", "path": "%s", "version": "%s"}' "$name" "$st" "$path" "$ver"
+        printf '    "%s": {"status": "%s", "path": "%s", "version": "%s"}' \
+            "$(json_escape "$name")" "$(json_escape "$st")" "$(json_escape "$path")" "$(json_escape "$ver")"
+    done
+)
+  },
+  "dotfiles": {
+$(
+    first=true
+    for row in "${DOTFILE_RESULTS[@]}"; do
+        IFS='|' read -r st name path msg <<< "$row"
+        [ "$first" = true ] && first=false || echo ","
+        printf '    "%s": {"status": "%s", "path": "%s", "message": "%s"}' \
+            "$(json_escape "$name")" "$(json_escape "$st")" "$(json_escape "$path")" "$(json_escape "$msg")"
     done
 )
   },
@@ -255,8 +286,8 @@ $(
     "status": "$PLUGIN_STATUS",
     "installed_count": $VIM_PLUGINS_INSTALLED,
     "total_expected": $VIM_PLUGINS_TOTAL,
-    "installed": [$(printf '"%s",' "${INSTALLED_PLUGINS[@]}" | sed 's/,$//')],
-    "missing": [$(printf '"%s",' "${MISSING_PLUGINS[@]}" | sed 's/,$//')]
+    "installed": $(json_array "${INSTALLED_PLUGINS[@]}"),
+    "missing": $(json_array "${MISSING_PLUGINS[@]}")
   }
 }
 EOF
@@ -300,10 +331,8 @@ printf "  %-8s %-14s %-24s %s\n" "STATUS" "TOOL" "VERSION" "PATH"
 echo -e "  ${GRAY}──────   ────────────── ──────────────────────── ────────────────────${RESET}"
 
 for row in "${TOOL_RESULTS[@]}"; do
-    st=$(echo "$row" | cut -d'|' -f1)
-    name=$(echo "$row" | cut -d'|' -f2)
-    path=$(echo "$row" | cut -d'|' -f3)
-    ver=$(echo "$row" | cut -d'|' -f4 | cut -c 1-22)
+    IFS='|' read -r st name path ver <<< "$row"
+    ver="${ver:0:22}"
 
     case "$st" in
         PASS) icon="$PASS_ICON" ;;
@@ -317,10 +346,19 @@ echo ""
 
 # Section 3: Dotfiles & Configs
 echo -e "${BOLD}${BLUE}── Dotfiles & Configuration Health ────────────────────────────────${RESET}"
-for row in "${SYNC_RESULTS[@]}"; do
-    st=$(echo "$row" | cut -d'|' -f1)
-    label=$(echo "$row" | cut -d'|' -f2)
-    msg=$(echo "$row" | cut -d'|' -f3)
+for row in "${DOTFILE_RESULTS[@]}"; do
+    IFS='|' read -r st label _ msg <<< "$row"
+
+    case "$st" in
+        PASS) icon="$PASS_ICON" ;;
+        WARN) icon="$WARN_ICON" ;;
+        FAIL) icon="$FAIL_ICON" ;;
+    esac
+
+    printf "  %b  %b%-22s%b %s\n" "$icon" "$BOLD" "$label" "$RESET" "$msg"
+done
+for row in "${CONFIG_RESULTS[@]}"; do
+    IFS='|' read -r st label msg <<< "$row"
 
     case "$st" in
         PASS) icon="$PASS_ICON" ;;
@@ -335,9 +373,7 @@ echo ""
 # Section 4: PATH & Environment
 echo -e "${BOLD}${BLUE}── Shell PATH & Exports ───────────────────────────────────────────${RESET}"
 for row in "${PATH_RESULTS[@]}"; do
-    st=$(echo "$row" | cut -d'|' -f1)
-    label=$(echo "$row" | cut -d'|' -f2)
-    msg=$(echo "$row" | cut -d'|' -f3)
+    IFS='|' read -r st label msg <<< "$row"
 
     case "$st" in
         PASS) icon="$PASS_ICON" ;;

@@ -42,28 +42,31 @@ echo "  Date:    $(date)"
 section "1. Shell Script Syntax Validation"
 
 begin_test "install.sh syntax"
-assert_bash_syntax "$REPO_DIR/install.sh"
+assert_bash_syntax "$REPO_DIR/install.sh" || true
 
 begin_test "doctor.sh syntax"
-assert_bash_syntax "$REPO_DIR/doctor.sh"
+assert_bash_syntax "$REPO_DIR/doctor.sh" || true
 
 begin_test "tests/run_tests.sh syntax"
-assert_bash_syntax "$REPO_DIR/tests/run_tests.sh"
+assert_bash_syntax "$REPO_DIR/tests/run_tests.sh" || true
 
 begin_test "tests/test_helpers.sh syntax"
-assert_bash_syntax "$REPO_DIR/tests/test_helpers.sh"
+assert_bash_syntax "$REPO_DIR/tests/test_helpers.sh" || true
 
 begin_test "tests/test_doctor.sh syntax"
-assert_bash_syntax "$REPO_DIR/tests/test_doctor.sh"
+assert_bash_syntax "$REPO_DIR/tests/test_doctor.sh" || true
 
 begin_test "tests/test_install_devtodo.sh syntax"
-assert_bash_syntax "$REPO_DIR/tests/test_install_devtodo.sh"
+assert_bash_syntax "$REPO_DIR/tests/test_install_devtodo.sh" || true
 
 begin_test "tests/test_installer.sh syntax"
-assert_bash_syntax "$REPO_DIR/tests/test_installer.sh"
+assert_bash_syntax "$REPO_DIR/tests/test_installer.sh" || true
+
+begin_test "tests/test_bash_aliases.sh syntax"
+assert_bash_syntax "$REPO_DIR/tests/test_bash_aliases.sh" || true
 
 begin_test ".bash_aliases syntax"
-assert_bash_syntax "$REPO_DIR/.bash_aliases"
+assert_bash_syntax "$REPO_DIR/.bash_aliases" || true
 
 # ============================================================================
 # Test 2: Repository File Integrity
@@ -71,16 +74,19 @@ assert_bash_syntax "$REPO_DIR/.bash_aliases"
 section "2. Repository File Integrity"
 
 begin_test ".vimrc exists in repo"
-assert_file "$REPO_DIR/.vimrc"
+assert_file "$REPO_DIR/.vimrc" || true
+
+begin_test ".tmux.conf exists in repo"
+assert_file "$REPO_DIR/.tmux.conf" || true
 
 begin_test ".bash_aliases exists in repo"
-assert_file "$REPO_DIR/.bash_aliases"
+assert_file "$REPO_DIR/.bash_aliases" || true
 
 begin_test ".gitignore exists in repo"
-assert_file "$REPO_DIR/.gitignore"
+assert_file "$REPO_DIR/.gitignore" || true
 
 begin_test "README.md exists in repo"
-assert_file "$REPO_DIR/README.md"
+assert_file "$REPO_DIR/README.md" || true
 
 begin_test "install.sh is executable"
 if [ -x "$REPO_DIR/install.sh" ]; then
@@ -116,45 +122,51 @@ fi
 section "3. Core Developer Tools"
 
 begin_test "timew (Timewarrior) installed"
-assert_cmd "timew"
+assert_cmd "timew" || true
 
 begin_test "Timewarrior version returns output"
-assert_exit_ok "timew --version" "timew --version"
+assert_exit_ok "timew --version" "timew --version" || true
 
 begin_test "Timewarrior config directory exists"
-assert_dir "$TARGET_HOME/.config/timewarrior"
+assert_dir "$TARGET_HOME/.config/timewarrior" || true
 
 begin_test "Timewarrior data directory exists"
-assert_dir "$TARGET_HOME/.local/share/timewarrior"
+assert_dir "$TARGET_HOME/.local/share/timewarrior" || true
 
 begin_test "devtodo (todo) installed"
-assert_cmd "todo"
+assert_cmd "todo" || true
 
 begin_test "devtodo version returns output"
-assert_exit_ok "todo --version" "todo --version"
+assert_exit_ok "todo --version" "todo --version" || true
 
 begin_test "taskbook (tb) installed"
-assert_cmd "tb" "$TARGET_HOME/.npm-global/bin/tb"
+assert_cmd "tb" "$TARGET_HOME/.npm-global/bin/tb" || true
 
 begin_test "ghq installed"
-assert_cmd "ghq" "$TARGET_HOME/.local/bin/ghq"
+assert_cmd "ghq" "$TARGET_HOME/.local/bin/ghq" || true
 
 begin_test "ghq version returns output"
 GHQ_BIN=$(command -v ghq 2>/dev/null || echo "$TARGET_HOME/.local/bin/ghq")
-assert_exit_ok "\"$GHQ_BIN\" --version" "ghq --version"
+assert_exit_ok "\"$GHQ_BIN\" --version" "ghq --version" || true
 
 begin_test "fzf installed"
-assert_cmd "fzf" "$TARGET_HOME/.local/bin/fzf"
+assert_cmd "fzf" "$TARGET_HOME/.local/bin/fzf" || true
 
 begin_test "fzf version returns output"
 FZF_BIN=$(command -v fzf 2>/dev/null || echo "$TARGET_HOME/.local/bin/fzf")
-assert_exit_ok "\"$FZF_BIN\" --version" "fzf --version"
+assert_exit_ok "\"$FZF_BIN\" --version" "fzf --version" || true
 
 begin_test "vim installed"
-assert_cmd "vim"
+assert_cmd "vim" || true
+
+begin_test "tmux installed"
+assert_cmd "tmux" || true
+
+begin_test "tmux version returns output"
+assert_exit_ok "tmux -V" "tmux -V" || true
 
 begin_test "git installed"
-assert_cmd "git"
+assert_cmd "git" || true
 
 # ============================================================================
 # Test 4: Vim Configuration & Plugins
@@ -162,14 +174,14 @@ assert_cmd "git"
 section "4. Vim Configuration & Plugins"
 
 begin_test "~/.vimrc exists"
-assert_file "$TARGET_HOME/.vimrc"
+assert_file "$TARGET_HOME/.vimrc" || true
 
 begin_test "Vim loads .vimrc without errors"
-begin_test "Vim loads .vimrc without errors"
-if vim -u "$TARGET_HOME/.vimrc" -c 'quit' 2>/tmp/vim_test_err; then
+VIM_ERR_FILE=$(mktemp)
+if vim -u "$TARGET_HOME/.vimrc" -c 'quit' </dev/null 2>"$VIM_ERR_FILE"; then
     pass "Vim exited cleanly with .vimrc"
-elif [ -s /tmp/vim_test_err ]; then
-    err=$(cat /tmp/vim_test_err)
+elif [ -s "$VIM_ERR_FILE" ]; then
+    err=$(cat "$VIM_ERR_FILE")
     # WakaTime auth warning is expected and non-fatal
     if echo "$err" | grep -qi "wakatime" || echo "$err" | grep -qi "api key"; then
         pass "Vim loaded (.vimrc OK, WakaTime key not configured - expected)"
@@ -179,12 +191,12 @@ elif [ -s /tmp/vim_test_err ]; then
 else
     pass "Vim loaded .vimrc successfully"
 fi
-rm -f /tmp/vim_test_err
+rm -f "$VIM_ERR_FILE"
 
 EXPECTED_PLUGINS=("vim-sensible" "vim-surround" "vim-commentary" "vim-fugitive" "vim-repeat" "vimwiki" "vim-wakatime" "fzf" "fzf.vim")
 for plugin in "${EXPECTED_PLUGINS[@]}"; do
     begin_test "Vim plugin: $plugin"
-    assert_dir "$VIM_PACK_DIR/$plugin"
+    assert_dir "$VIM_PACK_DIR/$plugin" || true
 done
 
 begin_test ".vimrc contains fzf mappings"
@@ -200,26 +212,62 @@ fi
 section "5. Shell Configuration & Dotfiles Sync"
 
 begin_test "~/.bash_aliases exists"
-assert_file "$TARGET_HOME/.bash_aliases"
+assert_file "$TARGET_HOME/.bash_aliases" || true
 
 begin_test ".bash_aliases in sync with repo"
 if [ -f "$TARGET_HOME/.bash_aliases" ] && [ -f "$REPO_DIR/.bash_aliases" ]; then
-    assert_files_equal "$TARGET_HOME/.bash_aliases" "$REPO_DIR/.bash_aliases"
+    assert_files_equal "$TARGET_HOME/.bash_aliases" "$REPO_DIR/.bash_aliases" || true
 else
     skip "Cannot compare - one or both files missing"
 fi
 
 begin_test ".vimrc in sync with repo"
 if [ -f "$TARGET_HOME/.vimrc" ] && [ -f "$REPO_DIR/.vimrc" ]; then
-    assert_files_equal "$TARGET_HOME/.vimrc" "$REPO_DIR/.vimrc"
+    assert_files_equal "$TARGET_HOME/.vimrc" "$REPO_DIR/.vimrc" || true
 else
     skip "Cannot compare - one or both files missing"
 fi
 
-begin_test "~/.local/bin in PATH"
-assert_in_path "$TARGET_HOME/.local/bin"
+begin_test "~/.tmux.conf exists"
+assert_file "$TARGET_HOME/.tmux.conf" || true
 
-begin_test ".npm-global/bin or NVM node in PATH"
+begin_test ".tmux.conf in sync with repo"
+if [ -f "$TARGET_HOME/.tmux.conf" ] && [ -f "$REPO_DIR/.tmux.conf" ]; then
+    assert_files_equal "$TARGET_HOME/.tmux.conf" "$REPO_DIR/.tmux.conf" || true
+else
+    skip "Cannot compare - one or both files missing"
+fi
+
+begin_test "tmux loads .tmux.conf without errors"
+if command -v tmux &>/dev/null && [ -f "$TARGET_HOME/.tmux.conf" ]; then
+    TMUX_SOCK_DIR=$(mktemp -d)
+    chmod 700 "$TMUX_SOCK_DIR"
+    TMUX_OUT_FILE="$TMUX_SOCK_DIR/out"
+    if tmux -S "$TMUX_SOCK_DIR/sock" -f /dev/null start-server \; source-file "$TARGET_HOME/.tmux.conf" \; kill-server >"$TMUX_OUT_FILE" 2>&1; then
+        if [ -s "$TMUX_OUT_FILE" ]; then
+            fail "tmux config warnings/errors: $(cat "$TMUX_OUT_FILE")"
+        else
+            pass "tmux parsed .tmux.conf cleanly"
+        fi
+    else
+        fail "tmux failed to parse .tmux.conf: $(cat "$TMUX_OUT_FILE")"
+        tmux -S "$TMUX_SOCK_DIR/sock" kill-server &>/dev/null || true
+    fi
+    rm -rf "$TMUX_SOCK_DIR"
+else
+    skip "tmux or ~/.tmux.conf not present"
+fi
+
+begin_test ".bash_aliases helper behavior"
+if bash "$SCRIPT_DIR/test_bash_aliases.sh"; then
+    pass "bash aliases helper checks passed"
+else
+    fail "bash aliases helper checks failed"
+fi
+
+begin_test "~/.local/bin in PATH"
+assert_in_path "$TARGET_HOME/.local/bin" || true
+
 begin_test ".npm-global/bin or NVM node in PATH"
 if [[ ":$PATH:" == *":$TARGET_HOME/.npm-global/bin:"* ]]; then
     pass "~/.npm-global/bin in PATH"
@@ -243,50 +291,63 @@ section "6. Environment Status Report (doctor.sh)"
 
 DOCTOR_SCRIPT="$REPO_DIR/doctor.sh"
 
-begin_test "doctor.sh non-interactive version probes"
+begin_test "doctor.sh isolated behavior & edge cases"
 if bash "$SCRIPT_DIR/test_doctor.sh"; then
-    pass "status reports complete with a non-interactive Vim probe"
+    pass "doctor.sh regression checks passed"
 else
-    fail "status report regression checks failed"
+    fail "doctor.sh regression checks failed"
 fi
 
 begin_test "doctor.sh --help exits cleanly"
-assert_exit_ok "\"$DOCTOR_SCRIPT\" --help" "doctor.sh --help"
+assert_exit_ok "\"$DOCTOR_SCRIPT\" --help" "doctor.sh --help" || true
 
 begin_test "doctor.sh --summary exits 0 or 1 with output"
-begin_test "doctor.sh --summary exits 0 or 1 with output"
-SUMMARY_OUT=$("$DOCTOR_SCRIPT" --summary 2>&1 || true)
-if [ -n "$SUMMARY_OUT" ]; then
-    pass "summary output: $SUMMARY_OUT"
+SUMMARY_CODE=0
+SUMMARY_OUT=$("$DOCTOR_SCRIPT" --summary 2>&1) || SUMMARY_CODE=$?
+if [ "$SUMMARY_CODE" -le 1 ] && [[ "$SUMMARY_OUT" == *"Environment "* ]]; then
+    pass "summary (exit $SUMMARY_CODE): $SUMMARY_OUT"
 else
-    fail "doctor.sh --summary produced no output"
+    fail "doctor.sh --summary failed (exit $SUMMARY_CODE): $SUMMARY_OUT"
 fi
 
 begin_test "doctor.sh --json produces valid JSON"
 JSON_OUT=$("$DOCTOR_SCRIPT" --json 2>/dev/null || true)
 if [ -n "$JSON_OUT" ]; then
-    assert_valid_json "$JSON_OUT" "JSON output is valid"
+    assert_valid_json "$JSON_OUT" "JSON output is valid" || true
 else
     fail "doctor.sh --json produced no output"
 fi
 
 begin_test "doctor.sh JSON contains 'health' key"
-JSON_OUT=$("$DOCTOR_SCRIPT" --json 2>/dev/null || true)
-assert_contains "$JSON_OUT" '"health"' "JSON has health section"
+assert_contains "$JSON_OUT" '"health"' "JSON has health section" || true
 
 begin_test "doctor.sh JSON contains 'tools' key"
-assert_contains "$JSON_OUT" '"tools"' "JSON has tools section"
+assert_contains "$JSON_OUT" '"tools"' "JSON has tools section" || true
+
+begin_test "doctor.sh JSON contains 'dotfiles' key"
+assert_contains "$JSON_OUT" '"dotfiles"' "JSON has dotfiles section" || true
+
+begin_test "doctor.sh JSON contains 'vim_plugins' key"
+assert_contains "$JSON_OUT" '"vim_plugins"' "JSON has vim_plugins section" || true
+
+begin_test "doctor.sh JSON reports tmux tool and .tmux.conf"
+if [[ "$JSON_OUT" == *'"tmux":'* && "$JSON_OUT" == *'".tmux.conf":'* ]]; then
+    pass "JSON includes tmux and .tmux.conf"
+else
+    fail "JSON missing tmux or .tmux.conf status"
+fi
 
 begin_test "doctor.sh detects WSL"
 WSL_JSON_OUT=$(WSL_DISTRO_NAME=Ubuntu "$DOCTOR_SCRIPT" --json 2>/dev/null || true)
-assert_contains "$WSL_JSON_OUT" '"platform": "Windows Subsystem for Linux"' "WSL platform identified"
+assert_contains "$WSL_JSON_OUT" '"platform": "Windows Subsystem for Linux"' "WSL platform identified" || true
 
-begin_test "doctor.sh full report runs without crashing"
-begin_test "doctor.sh full report runs without crashing"
-if "$DOCTOR_SCRIPT" &>/dev/null; then
-    pass "doctor.sh exited cleanly (no failures detected)"
+begin_test "doctor.sh full report renders tmux and exits 0 or 1"
+FULL_CODE=0
+FULL_OUT=$("$DOCTOR_SCRIPT" 2>&1) || FULL_CODE=$?
+if [ "$FULL_CODE" -le 1 ] && [[ "$FULL_OUT" == *"Environment Configuration Settings Report"* && "$FULL_OUT" == *"tmux"* && "$FULL_OUT" == *".tmux.conf"* ]]; then
+    pass "doctor.sh full report succeeded (exit $FULL_CODE)"
 else
-    pass "doctor.sh ran and reported some warnings/failures (OK for test)"
+    fail "doctor.sh full report failed (exit $FULL_CODE)"
 fi
 
 # ============================================================================
@@ -306,7 +367,7 @@ T_START=$(date +%s)
 if "$REPO_DIR/install.sh" --all --yes &>/dev/null; then
     T_END=$(date +%s)
     DURATION=$((T_END - T_START))
-    assert_time_limit 15 "$DURATION" "install.sh re-run"
+    assert_time_limit 15 "$DURATION" "install.sh re-run" || true
 else
     fail "install.sh re-run exited with non-zero status"
 fi
