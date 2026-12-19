@@ -19,16 +19,43 @@ log_success() { echo -e "${GREEN}[SUCCESS]${RESET} $*"; }
 log_warn()    { echo -e "${YELLOW}[WARN]${RESET} $*"; }
 log_error()   { echo -e "${RED}[ERROR]${RESET} $*"; }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+read_repo_version() {
+    local version_file="$SCRIPT_DIR/VERSION" version=""
+    if [ -f "$version_file" ] && [ -r "$version_file" ]; then
+        IFS= read -r version < "$version_file" || true
+        version="${version//[[:space:]]/}"
+    fi
+    printf '%s' "${version:-unknown}"
+}
+
+format_version() {
+    local version="$1"
+    if [ -z "$version" ] || [ "$version" = "unknown" ]; then
+        printf 'unknown'
+    elif [[ "$version" == v* ]]; then
+        printf '%s' "$version"
+    else
+        printf 'v%s' "$version"
+    fi
+}
+
+REPO_VERSION="$(read_repo_version)"
+REPO_VERSION_LABEL="$(format_version "$REPO_VERSION")"
+
 usage() {
     cat <<'EOF'
 Usage: ./install.sh [--only COMPONENTS | --all] [--yes] [--dry-run]
+       ./install.sh [--version | --help]
 
 Components: vimrc, tmux, bash, tools, vim-plugins
-  --only LIST  Install comma-separated components
-  --all        Install all components
-  --yes        Skip interactive confirmation
-  --dry-run    Preview without making changes
-  --help       Show this help
+  --only LIST      Install comma-separated components
+  --all            Install all components
+  --yes            Skip interactive confirmation
+  --dry-run        Preview without making changes
+  -v, --version    Show dotfiles version
+  --help           Show this help
 EOF
 }
 
@@ -75,6 +102,7 @@ while [ "$#" -gt 0 ]; do
             ;;
         --yes) YES=true; shift ;;
         --dry-run) DRY_RUN=true; shift ;;
+        -v|--version) echo "dotfiles $REPO_VERSION_LABEL"; exit 0 ;;
         --help) usage; exit 0 ;;
         *) log_error "Unknown option: $1"; usage; exit 1 ;;
     esac
@@ -127,7 +155,6 @@ START_TIME=$(date +%s)
 # ----------------------------------------------------------------------------
 # 1. Determine Execution Context & User Information
 # ----------------------------------------------------------------------------
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Identify target non-root user if running as root
 if [ "$(id -u)" -eq 0 ]; then
@@ -151,7 +178,7 @@ if [ -z "$TARGET_HOME" ]; then
     TARGET_HOME="$HOME"
 fi
 
-log_info "Running setup for user: ${BOLD}$TARGET_USER${RESET} (Home: $TARGET_HOME)"
+log_info "Running dotfiles ${BOLD}$REPO_VERSION_LABEL${RESET} setup for user: ${BOLD}$TARGET_USER${RESET} (Home: $TARGET_HOME)"
 
 # Helper functions for privilege separation
 run_as_target_user() {
@@ -179,6 +206,7 @@ run_as_root() {
 
 MANAGED_STATE_DIR="$TARGET_HOME/.local/state/dotfiles"
 MANAGED_CHECKSUMS_FILE="$MANAGED_STATE_DIR/checksums"
+MANAGED_VERSION_FILE="$MANAGED_STATE_DIR/version"
 
 file_sha256() {
     local file="$1"
@@ -191,17 +219,53 @@ file_sha256() {
     fi
 }
 
-check_managed_state_paths() {
+check_managed_state_dir() {
     local dir
     for dir in "$TARGET_HOME/.local" "$TARGET_HOME/.local/state" "$MANAGED_STATE_DIR"; do
         if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then
             return 1
         fi
     done
-    if [ -L "$MANAGED_CHECKSUMS_FILE" ] || { [ -e "$MANAGED_CHECKSUMS_FILE" ] && [ ! -f "$MANAGED_CHECKSUMS_FILE" ]; }; then
+    return 0
+}
+
+check_managed_state_file() {
+    local file="$1"
+    check_managed_state_dir || return 1
+    if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then
         return 1
     fi
     return 0
+}
+
+check_managed_state_paths() {
+    check_managed_state_file "$MANAGED_CHECKSUMS_FILE"
+}
+
+record_installed_version() {
+    local existing="" temp
+    [ -n "$REPO_VERSION" ] && [ "$REPO_VERSION" != "unknown" ] || return 0
+    if ! check_managed_state_file "$MANAGED_VERSION_FILE"; then
+        log_warn "Skipping installed version update; invalid state path: $MANAGED_VERSION_FILE"
+        return 0
+    fi
+    if [ -f "$MANAGED_VERSION_FILE" ] && [ -r "$MANAGED_VERSION_FILE" ]; then
+        IFS= read -r existing < "$MANAGED_VERSION_FILE" || true
+        existing="${existing//[[:space:]]/}"
+    fi
+    if [ "$existing" = "$REPO_VERSION" ]; then
+        return 0
+    fi
+    run_as_target_user mkdir -p "$MANAGED_STATE_DIR" || return 0
+    temp=$(run_as_target_user mktemp "${MANAGED_VERSION_FILE}.tmp.XXXXXX") || return 0
+    if ! run_as_target_user bash -c 'printf "%s\n" "$1" > "$2"' _ "$REPO_VERSION" "$temp"; then
+        run_as_target_user rm -f -- "$temp"
+        return 0
+    fi
+    if ! run_as_target_user mv -fT -- "$temp" "$MANAGED_VERSION_FILE"; then
+        run_as_target_user rm -f -- "$temp"
+        return 0
+    fi
 }
 
 get_managed_checksum() {
@@ -670,6 +734,11 @@ if selected bash; then
 fi
 
 # ----------------------------------------------------------------------------
+# 8. Record Installed Version
+# ----------------------------------------------------------------------------
+record_installed_version
+
+# ----------------------------------------------------------------------------
 # 9. Summary Banner
 # ----------------------------------------------------------------------------
 END_TIME=$(date +%s)
@@ -677,7 +746,7 @@ DURATION=$((END_TIME - START_TIME))
 
 echo ""
 echo -e "${BOLD}${GREEN}======================================================${RESET}"
-echo -e "${BOLD}${GREEN} Environment Initialization Complete (${DURATION}s)!${RESET}"
+echo -e "${BOLD}${GREEN} Environment Initialization Complete ($REPO_VERSION_LABEL, ${DURATION}s)!${RESET}"
 echo -e "${BOLD}${GREEN}======================================================${RESET}"
 if selected tools; then
 echo -e "  - ${BOLD}Timewarrior:${RESET}  $(command -v timew &>/dev/null && timew --version 2>&1 | head -n 1 || echo 'Installed (restart shell)')"

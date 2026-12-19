@@ -47,6 +47,9 @@ assert_bash_syntax "$REPO_DIR/install.sh" || true
 begin_test "doctor.sh syntax"
 assert_bash_syntax "$REPO_DIR/doctor.sh" || true
 
+begin_test "release.sh syntax"
+assert_bash_syntax "$REPO_DIR/release.sh" || true
+
 begin_test "tests/run_tests.sh syntax"
 assert_bash_syntax "$REPO_DIR/tests/run_tests.sh" || true
 
@@ -64,6 +67,9 @@ assert_bash_syntax "$REPO_DIR/tests/test_installer.sh" || true
 
 begin_test "tests/test_bash_aliases.sh syntax"
 assert_bash_syntax "$REPO_DIR/tests/test_bash_aliases.sh" || true
+
+begin_test "tests/test_versioning.sh syntax"
+assert_bash_syntax "$REPO_DIR/tests/test_versioning.sh" || true
 
 begin_test ".bash_aliases syntax"
 assert_bash_syntax "$REPO_DIR/.bash_aliases" || true
@@ -88,6 +94,12 @@ assert_file "$REPO_DIR/.gitignore" || true
 begin_test "README.md exists in repo"
 assert_file "$REPO_DIR/README.md" || true
 
+begin_test "VERSION exists in repo"
+assert_file "$REPO_DIR/VERSION" || true
+
+begin_test "CHANGELOG.md exists in repo"
+assert_file "$REPO_DIR/CHANGELOG.md" || true
+
 begin_test "install.sh is executable"
 if [ -x "$REPO_DIR/install.sh" ]; then
     pass "$REPO_DIR/install.sh is executable"
@@ -102,6 +114,13 @@ else
     fail "doctor.sh is not executable"
 fi
 
+begin_test "release.sh is executable"
+if [ -x "$REPO_DIR/release.sh" ]; then
+    pass "$REPO_DIR/release.sh is executable"
+else
+    fail "release.sh is not executable"
+fi
+
 begin_test "tests/run_tests.sh is executable"
 if [ -x "$REPO_DIR/tests/run_tests.sh" ]; then
     pass "$REPO_DIR/tests/run_tests.sh is executable"
@@ -114,6 +133,13 @@ if bash "$SCRIPT_DIR/test_installer.sh"; then
     pass "installer selection and backup checks passed"
 else
     fail "installer selection and backup checks failed"
+fi
+
+begin_test "versioning and release checks"
+if bash "$SCRIPT_DIR/test_versioning.sh"; then
+    pass "versioning and release checks passed"
+else
+    fail "versioning and release checks failed"
 fi
 
 # ============================================================================
@@ -273,6 +299,13 @@ else
     skip "tmux or ~/.tmux.conf not present"
 fi
 
+begin_test "tmux status-right includes dotfiles version indicator"
+if [ -f "$TARGET_HOME/.tmux.conf" ] && grep -q '\.local/state/dotfiles/version' "$TARGET_HOME/.tmux.conf"; then
+    pass "status-right reads ~/.local/state/dotfiles/version"
+else
+    fail "status-right does not reference ~/.local/state/dotfiles/version"
+fi
+
 begin_test ".bash_aliases helper behavior"
 if bash "$SCRIPT_DIR/test_bash_aliases.sh"; then
     pass "bash aliases helper checks passed"
@@ -316,6 +349,12 @@ fi
 begin_test "doctor.sh --help exits cleanly"
 assert_exit_ok "\"$DOCTOR_SCRIPT\" --help" "doctor.sh --help" || true
 
+begin_test "doctor.sh --version exits cleanly"
+assert_exit_ok "\"$DOCTOR_SCRIPT\" --version" "doctor.sh --version" || true
+
+begin_test "install.sh --version exits cleanly"
+assert_exit_ok "\"$REPO_DIR/install.sh\" --version" "install.sh --version" || true
+
 begin_test "doctor.sh --summary exits 0 or 1 with output"
 SUMMARY_CODE=0
 SUMMARY_OUT=$("$DOCTOR_SCRIPT" --summary 2>&1) || SUMMARY_CODE=$?
@@ -335,6 +374,9 @@ fi
 
 begin_test "doctor.sh JSON contains 'health' key"
 assert_contains "$JSON_OUT" '"health"' "JSON has health section" || true
+
+begin_test "doctor.sh JSON contains 'version' key"
+assert_contains "$JSON_OUT" '"version"' "JSON has version section" || true
 
 begin_test "doctor.sh JSON contains 'tools' key"
 assert_contains "$JSON_OUT" '"tools"' "JSON has tools section" || true

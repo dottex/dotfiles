@@ -20,22 +20,73 @@ PASS_ICON="${GREEN}✔ PASS${RESET}"
 WARN_ICON="${YELLOW}▲ WARN${RESET}"
 FAIL_ICON="${RED}✖ FAIL${RESET}"
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+read_repo_version() {
+    local version_file="$SCRIPT_DIR/VERSION" version=""
+    if [ -f "$version_file" ] && [ -r "$version_file" ]; then
+        IFS= read -r version < "$version_file" || true
+        version="${version//[[:space:]]/}"
+    fi
+    printf '%s' "${version:-unknown}"
+}
+
+format_version() {
+    local version="$1"
+    if [ -z "$version" ] || [ "$version" = "unknown" ]; then
+        printf 'unknown'
+    elif [[ "$version" == v* ]]; then
+        printf '%s' "$version"
+    else
+        printf 'v%s' "$version"
+    fi
+}
+
+is_valid_semver() {
+    [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+}
+
+compare_semver() {
+    local a_maj a_min a_pat b_maj b_min b_pat
+    IFS=. read -r a_maj a_min a_pat <<< "$1"
+    IFS=. read -r b_maj b_min b_pat <<< "$2"
+    if [ "$a_maj" -ne "$b_maj" ]; then
+        [ "$a_maj" -lt "$b_maj" ] && printf 'lt' || printf 'gt'
+        return 0
+    fi
+    if [ "$a_min" -ne "$b_min" ]; then
+        [ "$a_min" -lt "$b_min" ] && printf 'lt' || printf 'gt'
+        return 0
+    fi
+    if [ "$a_pat" -ne "$b_pat" ]; then
+        [ "$a_pat" -lt "$b_pat" ] && printf 'lt' || printf 'gt'
+        return 0
+    fi
+    printf 'eq'
+}
+
+REPO_VERSION="$(read_repo_version)"
+REPO_VERSION_LABEL="$(format_version "$REPO_VERSION")"
+
 MODE="full"
 if [ "$1" = "--json" ]; then
     MODE="json"
 elif [ "$1" = "--summary" ] || [ "$1" = "-s" ]; then
     MODE="summary"
+elif [ "$1" = "--version" ] || [ "$1" = "-v" ]; then
+    echo "dotfiles $REPO_VERSION_LABEL"
+    exit 0
 elif [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
     echo "Usage: ./doctor.sh [OPTIONS]"
     echo ""
     echo "Options:"
-    echo "  --json       Output status in JSON format"
-    echo "  --summary    Output concise single-block summary"
-    echo "  --help       Show this help message"
+    echo "  --json          Output status in JSON format"
+    echo "  -s, --summary   Output concise single-block summary"
+    echo "  -v, --version   Show dotfiles version"
+    echo "  -h, --help      Show this help message"
     exit 0
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET_USER="$(whoami)"
 TARGET_HOME="$HOME"
 
@@ -98,6 +149,76 @@ elif [ -f /etc/lsb-release ] && grep -qi "chromeos" /etc/lsb-release 2>/dev/null
     PLATFORM="ChromeOS (Crostini)"
 elif [ -d "/dev/cpt" ] || [ -f "/usr/bin/sommelier" ]; then
     PLATFORM="ChromeOS (Crostini)"
+fi
+
+# ----------------------------------------------------------------------------
+# 1b. Repository & Installed Version Check
+# ----------------------------------------------------------------------------
+GIT_COMMIT=""
+GIT_TAG=""
+if command -v git &>/dev/null && { [ -d "$SCRIPT_DIR/.git" ] || [ -f "$SCRIPT_DIR/.git" ]; }; then
+    candidate_commit=$(git -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || true)
+    if [[ "$candidate_commit" =~ ^[0-9a-f]{4,40}$ ]]; then
+        GIT_COMMIT="$candidate_commit"
+        candidate_tag=$(git -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" describe --tags --exact-match HEAD 2>/dev/null || true)
+        if [[ "$candidate_tag" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+            GIT_TAG="$candidate_tag"
+        fi
+    fi
+fi
+
+DOTFILES_VERSION_DISPLAY="$REPO_VERSION_LABEL"
+if [ -n "$GIT_TAG" ] && [ -n "$GIT_COMMIT" ]; then
+    DOTFILES_VERSION_DISPLAY="$REPO_VERSION_LABEL (tag: $GIT_TAG, $GIT_COMMIT)"
+elif [ -n "$GIT_COMMIT" ]; then
+    DOTFILES_VERSION_DISPLAY="$REPO_VERSION_LABEL ($GIT_COMMIT)"
+fi
+
+INSTALLED_VERSION=""
+INSTALLED_VERSION_FILE="$TARGET_HOME/.local/state/dotfiles/version"
+INSTALLED_VERSION_PATH_OK=true
+for state_dir in "$TARGET_HOME/.local" "$TARGET_HOME/.local/state" "$TARGET_HOME/.local/state/dotfiles"; do
+    if [ -L "$state_dir" ] || { [ -e "$state_dir" ] && [ ! -d "$state_dir" ]; }; then
+        INSTALLED_VERSION_PATH_OK=false
+        break
+    fi
+done
+if [ "$INSTALLED_VERSION_PATH_OK" = true ] && { [ -L "$INSTALLED_VERSION_FILE" ] || { [ -e "$INSTALLED_VERSION_FILE" ] && [ ! -f "$INSTALLED_VERSION_FILE" ]; }; }; then
+    INSTALLED_VERSION_PATH_OK=false
+fi
+
+if [ "$INSTALLED_VERSION_PATH_OK" = true ] && [ -f "$INSTALLED_VERSION_FILE" ] && [ -r "$INSTALLED_VERSION_FILE" ]; then
+    IFS= read -r INSTALLED_VERSION < "$INSTALLED_VERSION_FILE" || true
+    INSTALLED_VERSION="${INSTALLED_VERSION//[[:space:]]/}"
+fi
+
+if ! is_valid_semver "$REPO_VERSION"; then
+    VERSION_STATUS="WARN"
+    VERSION_MSG="Repo VERSION file missing or invalid"
+elif [ "$INSTALLED_VERSION_PATH_OK" = false ]; then
+    VERSION_STATUS="WARN"
+    VERSION_MSG="Invalid installed version path ($INSTALLED_VERSION_FILE)"
+elif [ ! -e "$INSTALLED_VERSION_FILE" ]; then
+    VERSION_STATUS="WARN"
+    VERSION_MSG="Not recorded (repo $REPO_VERSION_LABEL; run ./install.sh to record)"
+elif ! is_valid_semver "$INSTALLED_VERSION"; then
+    VERSION_STATUS="WARN"
+    VERSION_MSG="Invalid installed version record (repo $REPO_VERSION_LABEL; run ./install.sh to repair)"
+else
+    case "$(compare_semver "$INSTALLED_VERSION" "$REPO_VERSION")" in
+        eq)
+            VERSION_STATUS="PASS"
+            VERSION_MSG="Up to date ($REPO_VERSION_LABEL)"
+            ;;
+        lt)
+            VERSION_STATUS="WARN"
+            VERSION_MSG="Outdated (installed $(format_version "$INSTALLED_VERSION"), repo $REPO_VERSION_LABEL; run ./install.sh to update)"
+            ;;
+        gt)
+            VERSION_STATUS="WARN"
+            VERSION_MSG="Ahead of repo (installed $(format_version "$INSTALLED_VERSION"), repo $REPO_VERSION_LABEL)"
+            ;;
+    esac
 fi
 
 # ----------------------------------------------------------------------------
@@ -178,6 +299,9 @@ else
     CONFIG_RESULTS+=("WARN|Vimwiki Folder|~/wiki not created yet")
 fi
 
+# Installed dotfiles version check
+CONFIG_RESULTS+=("$VERSION_STATUS|Installed Version|$VERSION_MSG")
+
 # ----------------------------------------------------------------------------
 # 4. PATH Health Checks
 # ----------------------------------------------------------------------------
@@ -253,6 +377,14 @@ if [ "$MODE" = "json" ]; then
     "home": "$(json_escape "$TARGET_HOME")",
     "platform": "$(json_escape "$PLATFORM")"
   },
+  "version": {
+    "repo": "$(json_escape "$REPO_VERSION")",
+    "git_tag": "$(json_escape "$GIT_TAG")",
+    "git_commit": "$(json_escape "$GIT_COMMIT")",
+    "installed": "$(json_escape "$INSTALLED_VERSION")",
+    "status": "$(json_escape "$VERSION_STATUS")",
+    "message": "$(json_escape "$VERSION_MSG")"
+  },
   "health": {
     "total_checks": $TOTAL_CHECKS,
     "passed": $PASSED_CHECKS,
@@ -299,10 +431,10 @@ fi
 # ============================================================================
 if [ "$MODE" = "summary" ]; then
     if [ $FAILED_CHECKS -eq 0 ]; then
-        echo -e "${GREEN}✔ Environment Healthy${RESET} ($PASSED_CHECKS/$TOTAL_CHECKS checks passed, $WARNING_CHECKS warnings) | Platform: $PLATFORM | User: $TARGET_USER"
+        echo -e "${GREEN}✔ Environment Healthy${RESET} ($PASSED_CHECKS/$TOTAL_CHECKS checks passed, $WARNING_CHECKS warnings) | Platform: $PLATFORM | User: $TARGET_USER | Version: $REPO_VERSION_LABEL"
         exit 0
     else
-        echo -e "${RED}✖ Environment Degraded${RESET} ($FAILED_CHECKS failed, $WARNING_CHECKS warnings, $PASSED_CHECKS passed) | Platform: $PLATFORM"
+        echo -e "${RED}✖ Environment Degraded${RESET} ($FAILED_CHECKS failed, $WARNING_CHECKS warnings, $PASSED_CHECKS passed) | Platform: $PLATFORM | Version: $REPO_VERSION_LABEL"
         exit 1
     fi
 fi
@@ -319,6 +451,7 @@ echo ""
 # Section 1: System Info
 echo -e "${BOLD}${BLUE}── System & Host Context ──────────────────────────────────────────${RESET}"
 printf "  %-20s %b%s%b\n" "Platform:" "$BOLD" "$PLATFORM" "$RESET"
+printf "  %-20s %s\n" "Dotfiles Version:" "$DOTFILES_VERSION_DISPLAY"
 printf "  %-20s %s\n" "Operating System:" "$OS_NAME ($ARCH_STR)"
 printf "  %-20s %s\n" "Kernel:" "$KERNEL_STR"
 printf "  %-20s %s (%s)\n" "User & Home:" "$TARGET_USER" "$TARGET_HOME"

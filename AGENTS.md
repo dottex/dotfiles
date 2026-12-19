@@ -22,19 +22,25 @@ bash tests/test_installer.sh
 # Isolated bash aliases helper checks
 bash tests/test_bash_aliases.sh
 
+# Isolated versioning and release helper checks
+bash tests/test_versioning.sh
+
 # Single shell syntax check
 bash -n install.sh
 bash -n doctor.sh
+bash -n release.sh
 bash -n tests/run_tests.sh
 bash -n tests/test_helpers.sh
 bash -n tests/test_doctor.sh
 bash -n tests/test_install_devtodo.sh
 bash -n tests/test_installer.sh
 bash -n tests/test_bash_aliases.sh
+bash -n tests/test_versioning.sh
 bash -n .bash_aliases
 
 # Status-report smoke checks
 ./doctor.sh --help
+./doctor.sh --version
 ./doctor.sh --summary
 ./doctor.sh --json
 ./doctor.sh
@@ -48,12 +54,14 @@ CI runs `install.sh` and `tests/run_tests.sh` on `ubuntu-latest` and `ubuntu-22.
 
 ## Architecture
 
-- `install.sh` selects components interactively or via `--only`/`--all`; Codespaces defaults to unattended full installation. It detects the target user/home, installs selected tools/plugins, and backs up changed configs before copying or modifying them. `--dry-run` must not mutate the environment.
+- `VERSION` stores the current Semantic Version (`X.Y.Z`) and `CHANGELOG.md` tracks release history in Keep a Changelog format.
+- `release.sh` validates the repository, bumps `VERSION`, updates `CHANGELOG.md`, runs isolated checks, commits, and creates annotated `vX.Y.Z` Git tags (`--dry-run` previews without mutating files or Git state).
+- `install.sh` selects components interactively or via `--only`/`--all`; Codespaces defaults to unattended full installation. It detects the target user/home, installs selected tools/plugins, backs up changed configs before copying or modifying them, and records the installed version in `~/.local/state/dotfiles/version`. `--dry-run` and `--version` must not mutate the environment.
 - WSL support targets Ubuntu/Debian distributions and uses the same apt-based installer path as other Debian-family environments; `doctor.sh` detects WSL through its environment variable or kernel release string.
 - `.bash_aliases` defines PATH setup, shell/Git shortcuts, `fzf` bindings, and helper functions (`wiki`, `env-status`, `test-env`, `today`).
 - `.vimrc` defines general Vim behavior, native plugin expectations, fzf mappings, and Vimwiki Markdown storage under `~/wiki`.
 - `.tmux.conf` defines a dependency-free tmux presentation and terminal behavior.
-- `doctor.sh` reports platform, tools, dotfile sync, PATH, Vim plugin, and overall environment health in full, summary, or JSON modes.
+- `doctor.sh` reports platform, repo/installed version status, tools, dotfile sync, PATH, Vim plugin, and overall environment health in full, summary, or JSON modes.
 - `tests/test_helpers.sh` provides assertion helpers for `tests/run_tests.sh`; the suite validates syntax, repository integrity, installed tools/configuration, status output, and installer rerun speed.
 
 The repository's source dotfiles and the copies in `$HOME` are both important. Installer behavior is considered correct when rerunning it is a no-op or near-no-op and does not overwrite locally identical configuration unnecessarily.
@@ -69,4 +77,4 @@ The repository's source dotfiles and the copies in `$HOME` are both important. I
 - Install ghq, fzf, and Vim plugins under the target user's home (`~/.local/bin`, `~/.npm-global/bin`, and `~/.vim/pack/plugins/start`); keep fallback URLs/paths for tool availability.
 - Dotfiles are copied to `$HOME` by the installer, not managed as symlinks. Changes belong in this repository and must stay synchronized with the installed-copy behavior in `doctor.sh` and tests.
 - The test suite has no external test framework. Keep assertions in `test_helpers.sh` and add numbered sections plus `begin_test`/`pass`/`fail` calls in `run_tests.sh`.
-- Status JSON must remain valid JSON and include the existing `health`, `tools`, and `vim_plugins` sections.
+- Status JSON must remain valid JSON and include the existing `version`, `health`, `tools`, and `vim_plugins` sections.
