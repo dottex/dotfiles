@@ -124,11 +124,40 @@ Prints your current Taskbook list and your Timewarrior summary for today side-by
 
 ---
 
+## 🏷️ Versioning & Releases
+
+This repository follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`) with annotated `vX.Y.Z` Git tags (tracked in `VERSION` and `CHANGELOG.md`). Versions in the `0.x.y` series represent active pre-1.0 usage; the historical pre-rewrite setup is preserved under the `v1.0-legacy` tag.
+
+### Check version
+```bash
+./install.sh --version   # Show repository dotfiles version
+./doctor.sh --version    # Show repository dotfiles version
+./doctor.sh              # Compare installed version (~/.local/state/dotfiles/version) against repo
+```
+
+### Cut a new release
+```bash
+./release.sh --current         # Print current version
+./release.sh patch --dry-run   # Preview a patch bump (e.g. 0.8.0 -> 0.8.1)
+./release.sh minor             # Bump minor version, update CHANGELOG.md, commit, and create annotated tag
+git push origin main --follow-tags
+```
+
+Pushing a SemVer tag (`vX.Y.Z`) triggers `.github/workflows/release.yml`, which validates the tag against `VERSION` and `CHANGELOG.md`, runs the regression checks, and publishes a GitHub Release.
+
+---
+
 ## 📁 Repository Structure
 ```
 .
+├── VERSION                     # Single source of truth for current SemVer version
+├── CHANGELOG.md                # Release history (Keep a Changelog format)
 ├── install.sh                  # Main idempotent installer
+├── doctor.sh                   # Environment diagnostics and version health report
+├── release.sh                  # Version bump, changelog, and annotated tag helper
 ├── .vimrc                      # Sensible Vim config with Vimwiki & plugins
+├── .tmux.conf                  # Standalone tmux visual and reload configuration
 ├── .bash_aliases               # Shell shortcuts, PATH export, and helpers
+├── tests/                      # Automated environment and isolated regression tests
 └── README.md                   # Documentation and cheat sheet
 ```

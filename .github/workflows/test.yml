@@ -3,6 +3,7 @@ name: Dotfiles Environment Tests
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
   pull_request:
     branches: [main, master]
 
@@ -22,6 +23,7 @@ jobs:
 
       - name: Run isolated regression tests
         run: |
+          bash dotfiles/tests/test_versioning.sh
           bash dotfiles/tests/test_doctor.sh
           bash dotfiles/tests/test_installer.sh
           bash dotfiles/tests/test_install_devtodo.sh

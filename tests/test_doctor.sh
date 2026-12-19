@@ -87,11 +87,17 @@ PY
 }
 
 # ----------------------------------------------------------------------------
-# 1. Help flags (--help and -h)
+# 1. Help and version flags (--help, -h, --version, -v)
 # ----------------------------------------------------------------------------
 for flag in --help -h; do
     HELP_OUT=$("$DOCTOR_SCRIPT" "$flag")
     [[ "$HELP_OUT" == *"Usage: ./doctor.sh [OPTIONS]"* ]]
+done
+
+REPO_VERSION=$(tr -d '[:space:]' < "$REPO_DIR/VERSION")
+for flag in --version -v; do
+    VER_OUT=$("$DOCTOR_SCRIPT" "$flag")
+    [ "$VER_OUT" = "dotfiles v${REPO_VERSION}" ]
 done
 
 # ----------------------------------------------------------------------------
@@ -180,6 +186,7 @@ unset -f command
 HEALTHY_HOME="$TMP_DIR/healthy-home"
 mkdir -p \
     "$HEALTHY_HOME/.local/bin" \
+    "$HEALTHY_HOME/.local/state/dotfiles" \
     "$HEALTHY_HOME/.npm-global/bin" \
     "$HEALTHY_HOME/.config/timewarrior" \
     "$HEALTHY_HOME/.local/share/timewarrior" \
@@ -190,16 +197,19 @@ done
 cp "$REPO_DIR/.vimrc" "$HEALTHY_HOME/.vimrc"
 cp "$REPO_DIR/.tmux.conf" "$HEALTHY_HOME/.tmux.conf"
 cp "$REPO_DIR/.bash_aliases" "$HEALTHY_HOME/.bash_aliases"
+printf '%s\n' "$REPO_VERSION" > "$HEALTHY_HOME/.local/state/dotfiles/version"
 
 export HOME="$HEALTHY_HOME"
 export PATH="$HEALTHY_HOME/.local/bin:$HEALTHY_HOME/.npm-global/bin:$BASE_PATH"
 
 run_doctor 0
 [[ "$OUTPUT" == *"ALL SYSTEMS OPERATIONAL"* ]]
+[[ "$OUTPUT" == *"Dotfiles Version:"* && "$OUTPUT" == *"v${REPO_VERSION}"* ]]
+[[ "$OUTPUT" == *"Up to date (v${REPO_VERSION})"* ]]
 [[ "$OUTPUT" == *"In sync with repo ($HEALTHY_HOME/.tmux.conf)"* ]]
 
 run_doctor 0 --summary
-[[ "$OUTPUT" == *"Environment Healthy"* && "$OUTPUT" == *"0 warnings"* ]]
+[[ "$OUTPUT" == *"Environment Healthy"* && "$OUTPUT" == *"0 warnings"* && "$OUTPUT" == *"Version: v${REPO_VERSION}"* ]]
 
 run_doctor 0 --json
 assert_json "$OUTPUT" '
@@ -207,6 +217,9 @@ assert data["health"]["status"] == "HEALTHY"
 assert data["health"]["failed"] == 0
 assert data["health"]["warnings"] == 0
 assert data["health"]["passed"] == data["health"]["total_checks"]
+assert data["version"]["repo"] == "'"$REPO_VERSION"'"
+assert data["version"]["installed"] == "'"$REPO_VERSION"'"
+assert data["version"]["status"] == "PASS"
 assert data["tools"]["tmux"]["status"] == "PASS"
 assert data["dotfiles"][".vimrc"]["status"] == "PASS"
 assert data["dotfiles"][".tmux.conf"]["status"] == "PASS"
@@ -282,6 +295,47 @@ assert data["health"]["failed"] == 0
 assert data["health"]["warnings"] == 2
 '
 mkdir -p "$HEALTHY_HOME/wiki" "$HEALTHY_HOME/.config/timewarrior" "$HEALTHY_HOME/.local/share/timewarrior"
+
+# 5e. Missing, outdated, ahead, and malformed installed version -> WARN, still exit 0
+rm -f "$HEALTHY_HOME/.local/state/dotfiles/version"
+run_doctor 0 --json
+assert_json "$OUTPUT" '
+assert data["health"]["status"] == "HEALTHY"
+assert data["health"]["warnings"] == 1
+assert data["version"]["status"] == "WARN"
+assert data["version"]["installed"] == ""
+assert "Not recorded" in data["version"]["message"]
+'
+
+printf '0.7.0\n' > "$HEALTHY_HOME/.local/state/dotfiles/version"
+run_doctor 0 --json
+assert_json "$OUTPUT" '
+assert data["health"]["status"] == "HEALTHY"
+assert data["health"]["warnings"] == 1
+assert data["version"]["status"] == "WARN"
+assert data["version"]["installed"] == "0.7.0"
+assert "Outdated" in data["version"]["message"]
+'
+
+printf '9.9.9\n' > "$HEALTHY_HOME/.local/state/dotfiles/version"
+run_doctor 0 --json
+assert_json "$OUTPUT" '
+assert data["health"]["status"] == "HEALTHY"
+assert data["health"]["warnings"] == 1
+assert data["version"]["status"] == "WARN"
+assert data["version"]["installed"] == "9.9.9"
+assert "Ahead of repo" in data["version"]["message"]
+'
+
+printf 'not-a-version\n' > "$HEALTHY_HOME/.local/state/dotfiles/version"
+run_doctor 0 --json
+assert_json "$OUTPUT" '
+assert data["health"]["status"] == "HEALTHY"
+assert data["health"]["warnings"] == 1
+assert data["version"]["status"] == "WARN"
+assert "Invalid installed version" in data["version"]["message"]
+'
+printf '%s\n' "$REPO_VERSION" > "$HEALTHY_HOME/.local/state/dotfiles/version"
 
 # ----------------------------------------------------------------------------
 # 6. NVM-managed Node PATH edge case

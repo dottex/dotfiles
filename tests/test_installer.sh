@@ -198,6 +198,9 @@ for args in '' '--yes' '--dry-run' '--only' '--only vimrc,,tmux' '--only ,vimrc'
 done
 run_install --help </dev/null > "$TMP_DIR/help-output"
 grep -q '^Usage: ./install.sh' "$TMP_DIR/help-output"
+REPO_VER=$(tr -d '[:space:]' < "$REPO_DIR/VERSION")
+[ "$(run_install --version </dev/null)" = "dotfiles v${REPO_VER}" ]
+[ "$(run_install -v </dev/null)" = "dotfiles v${REPO_VER}" ]
 test -z "$(find "$TEST_HOME" -mindepth 1 -print)"
 test ! -s "$TEST_LOG"
 
@@ -224,7 +227,9 @@ done
 run_install --only vim-plugins > /dev/null
 test -d "$TEST_HOME/wiki"
 test ! -e "$TEST_HOME/.vimrc"
-test ! -e "$TEST_HOME/.local"
+test ! -e "$TEST_HOME/.local/bin"
+test ! -e "$TEST_HOME/.local/state/dotfiles/checksums"
+grep -qx "$REPO_VER" "$TEST_HOME/.local/state/dotfiles/version"
 test ! -s "$TEST_LOG"
 
 new_home missing-git
@@ -344,7 +349,7 @@ test ! -s "$TEST_LOG"
 new_home managed-updates
 REPO_COPY="$TMP_DIR/repo-copy"
 mkdir -p "$REPO_COPY"
-cp "$REPO_DIR/install.sh" "$REPO_DIR/.vimrc" "$REPO_DIR/.tmux.conf" "$REPO_DIR/.bash_aliases" "$REPO_COPY/"
+cp "$REPO_DIR/install.sh" "$REPO_DIR/VERSION" "$REPO_DIR/.vimrc" "$REPO_DIR/.tmux.conf" "$REPO_DIR/.bash_aliases" "$REPO_COPY/"
 run_copy_install() {
     (cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$REPO_COPY/install.sh" "$@")
 }
@@ -352,6 +357,7 @@ run_copy_install() {
 run_copy_install --only vimrc,tmux > /dev/null
 cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
 test -f "$TEST_HOME/.local/state/dotfiles/checksums"
+grep -qx "$REPO_VER" "$TEST_HOME/.local/state/dotfiles/version"
 test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
 
 # Repo updates .vimrc -> dry-run reports no backup needed, install replaces without backup
@@ -460,10 +466,10 @@ grep -qxF "$tmux_entry" "$TEST_HOME/.local/state/dotfiles/checksums"
 grep -qxF "$aliases_entry" "$TEST_HOME/.local/state/dotfiles/checksums"
 test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
 
-# Idempotent rerun does not rewrite checksums file
-before_state=$(find "$TEST_HOME/.local/state/dotfiles/checksums" -printf '%s %T@\n')
+# Idempotent rerun does not rewrite checksums or version files
+before_state=$(find "$TEST_HOME/.local/state/dotfiles/checksums" "$TEST_HOME/.local/state/dotfiles/version" -printf '%p %s %T@\n' | sort)
 run_copy_install --only vimrc > /dev/null
-after_state=$(find "$TEST_HOME/.local/state/dotfiles/checksums" -printf '%s %T@\n')
+after_state=$(find "$TEST_HOME/.local/state/dotfiles/checksums" "$TEST_HOME/.local/state/dotfiles/version" -printf '%p %s %T@\n' | sort)
 test "$before_state" = "$after_state"
 
 # Repo rollback (revert .vimrc back to previous content) updates without backup
@@ -552,6 +558,26 @@ run_copy_install --only vimrc > /dev/null
 cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
 test -d "$TEST_HOME/.local/state/dotfiles/checksums"
 
+# Symlinked version state file is never overwritten
+new_home state-version-symlink
+mkdir -p "$TEST_HOME/.local/state/dotfiles"
+printf 'keep version\n' > "$TMP_DIR/ext-version"
+ln -s "$TMP_DIR/ext-version" "$TEST_HOME/.local/state/dotfiles/version"
+run_copy_install --only vimrc > /dev/null
+cmp "$REPO_COPY/.vimrc" "$TEST_HOME/.vimrc"
+test -L "$TEST_HOME/.local/state/dotfiles/version"
+grep -qx 'keep version' "$TMP_DIR/ext-version"
+
+# Missing VERSION file in repo falls back gracefully without failing install
+new_home no-version-file
+REPO_NOVER="$TMP_DIR/repo-nover"
+mkdir -p "$REPO_NOVER"
+cp "$REPO_DIR/install.sh" "$REPO_DIR/.vimrc" "$REPO_NOVER/"
+[ "$(HOME="$TEST_HOME" bash "$REPO_NOVER/install.sh" --version </dev/null)" = "dotfiles unknown" ]
+(cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$REPO_NOVER/install.sh" --only vimrc) > /dev/null
+cmp "$REPO_NOVER/.vimrc" "$TEST_HOME/.vimrc"
+test ! -e "$TEST_HOME/.local/state/dotfiles/version"
+
 # Failed move during managed update preserves original file and checksum; retry still skips backup
 new_home managed-move-failure
 run_copy_install --only vimrc > /dev/null
@@ -593,8 +619,9 @@ cmp "$REPO_COPY/.tmux.conf" "$TEST_HOME/.tmux.conf"
 test -z "$(find "$TEST_HOME" -name '.vimrc.backup.*' -print)"
 grep -qx 'untracked tmux' "$TEST_HOME/.tmux.conf.backup.20000101000000"
 
-# Root mode: dry-run never calls sudo; real managed update writes checksums via sudo as target user
+# Root mode: dry-run never calls sudo; real managed update writes checksums and version via sudo as target user
 new_home managed-root
+cp "$REPO_DIR/VERSION" "$GIT_REPO/VERSION"
 export TEST_UID=0 SUDO_USER=testuser
 printf '" vimrc v1\n' > "$TEST_HOME/.vimrc"
 (cd "$TMP_DIR/work" && HOME="$TEST_HOME" bash "$GIT_REPO/install.sh" --only vimrc --dry-run) > "$TMP_DIR/root-managed-preview"
@@ -604,7 +631,9 @@ test ! -s "$TEST_LOG"
 cmp "$GIT_REPO/.vimrc" "$TEST_HOME/.vimrc"
 test -z "$(find "$TEST_HOME" -name '*.backup.*' -print)"
 test -f "$TEST_HOME/.local/state/dotfiles/checksums"
+grep -qx "$REPO_VER" "$TEST_HOME/.local/state/dotfiles/version"
 grep -q '^sudo -n -u testuser .*checksums' "$TEST_LOG"
+grep -q '^sudo -n -u testuser .*version' "$TEST_LOG"
 ! grep -q '^chown ' "$TEST_LOG"
 export TEST_UID=1234
 unset SUDO_USER

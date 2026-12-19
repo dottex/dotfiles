@@ -1,0 +1,104 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Validate & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate tag against VERSION and CHANGELOG.md
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$TAG_NAME" != v* ]]; then
+            echo "Error: Tag '$TAG_NAME' must start with 'v'." >&2
+            exit 1
+          fi
+
+          TAG_VERSION="${TAG_NAME#v}"
+          if ! [[ "$TAG_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Error: Tag version '$TAG_VERSION' is not valid SemVer." >&2
+            exit 1
+          fi
+
+          if [ ! -f VERSION ]; then
+            echo "Error: VERSION file not found." >&2
+            exit 1
+          fi
+
+          FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [ "$TAG_VERSION" != "$FILE_VERSION" ]; then
+            echo "Error: Git tag ($TAG_NAME -> $TAG_VERSION) does not match VERSION ($FILE_VERSION)." >&2
+            exit 1
+          fi
+
+          if [ ! -f CHANGELOG.md ] || ! grep -Fq "## [${TAG_VERSION}]" CHANGELOG.md; then
+            echo "Error: CHANGELOG.md is missing an entry for '## [${TAG_VERSION}]'." >&2
+            exit 1
+          fi
+
+          echo "Validated tag $TAG_NAME against VERSION ($FILE_VERSION) and CHANGELOG.md."
+
+      - name: Run syntax checks and isolated regression tests
+        run: |
+          set -euo pipefail
+          for script in install.sh doctor.sh release.sh .bash_aliases tests/*.sh; do
+            bash -n "$script"
+          done
+          bash tests/test_versioning.sh
+          bash tests/test_doctor.sh
+          bash tests/test_installer.sh
+          bash tests/test_install_devtodo.sh
+          bash tests/test_bash_aliases.sh
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${TAG_NAME#v}"
+          awk -v ver="$TAG_VERSION" '
+            index($0, "## [" ver "]") == 1 { in_section = 1; next }
+            in_section && (index($0, "## [") == 1 || $0 ~ /^\[[^]]+\]:[[:space:]]+https?:\/\//) { exit }
+            in_section { print }
+          ' CHANGELOG.md > release_notes.md
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME already exists; skipping creation."
+            exit 0
+          fi
+
+          ARGS=("$TAG_NAME" "--title" "$TAG_NAME")
+          if [[ "$TAG_NAME" == *-* ]]; then
+            ARGS+=("--prerelease")
+          fi
+
+          if [ -s release_notes.md ] && grep -q '[^[:space:]]' release_notes.md; then
+            ARGS+=("--notes-file" "release_notes.md")
+          else
+            ARGS+=("--generate-notes")
+          fi
+
+          gh release create "${ARGS[@]}"
