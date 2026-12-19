@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ============================================================================
-# release.sh - Semantic Versioning & Git Tag Release Helper
-# Bumps VERSION, updates CHANGELOG.md, runs validation checks, commits, and
-# creates an annotated vX.Y.Z git tag.
+# release.sh - PR-First Semantic Versioning & Release Helper
+# Bumps VERSION, updates CHANGELOG.md, runs validation checks, and commits on
+# a release/vX.Y.Z branch ready for a PR into main (where GitHub Actions
+# automatically creates the annotated vX.Y.Z tag and publishes the release).
 # ============================================================================
 
 set -e
@@ -38,8 +39,11 @@ Commands:
 Options:
   --current          Print current version from VERSION and exit
   --dry-run          Preview changes without modifying files or git state
-  --no-commit        Update VERSION and CHANGELOG.md only (skip commit and tag)
-  --no-tag           Update files and commit, but skip creating git tag
+  --pr               Push release branch and open a GitHub PR targeting main
+  --current-branch   Commit on the current branch instead of creating release/vX.Y.Z
+  --tag              Also create a local annotated vX.Y.Z git tag
+  --no-tag           Skip creating a local git tag (default)
+  --no-commit        Update VERSION and CHANGELOG.md only (skip branch, commit, tag, PR)
   --skip-tests       Skip pre-release syntax and regression tests
   --date YYYY-MM-DD  Override release date in CHANGELOG.md (default: today)
   --allow-dirty      Allow uncommitted changes (only with --dry-run or --no-commit)
@@ -85,11 +89,23 @@ read_current_version() {
     printf '%s' "$version"
 }
 
+find_gh_bin() {
+    if command -v gh &>/dev/null; then
+        command -v gh
+    elif [ -x /snap/bin/gh ]; then
+        printf '/snap/bin/gh'
+    else
+        return 1
+    fi
+}
+
 BUMP_ARG=""
 SHOW_CURRENT=false
 DRY_RUN=false
 NO_COMMIT=false
-NO_TAG=false
+CREATE_BRANCH=true
+CREATE_TAG=false
+OPEN_PR=false
 SKIP_TESTS=false
 ALLOW_DIRTY=false
 RELEASE_DATE="$(date +%Y-%m-%d)"
@@ -108,8 +124,20 @@ while [ "$#" -gt 0 ]; do
             NO_COMMIT=true
             shift
             ;;
+        --current-branch)
+            CREATE_BRANCH=false
+            shift
+            ;;
+        --tag)
+            CREATE_TAG=true
+            shift
+            ;;
         --no-tag)
-            NO_TAG=true
+            CREATE_TAG=false
+            shift
+            ;;
+        --pr)
+            OPEN_PR=true
             shift
             ;;
         --skip-tests)
@@ -176,6 +204,16 @@ if [ "$ALLOW_DIRTY" = true ] && [ "$DRY_RUN" = false ] && [ "$NO_COMMIT" = false
     exit 1
 fi
 
+if [ "$NO_COMMIT" = true ] && [ "$CREATE_TAG" = true ]; then
+    log_error "--tag cannot be combined with --no-commit."
+    exit 1
+fi
+
+if [ "$NO_COMMIT" = true ] && [ "$OPEN_PR" = true ]; then
+    log_error "--pr cannot be combined with --no-commit."
+    exit 1
+fi
+
 IFS=. read -r CUR_MAJOR CUR_MINOR CUR_PATCH <<< "$CURRENT_VERSION"
 case "$BUMP_ARG" in
     patch) NEW_VERSION="${CUR_MAJOR}.${CUR_MINOR}.$((CUR_PATCH + 1))" ;;
@@ -197,16 +235,31 @@ fi
 
 NEW_TAG="v${NEW_VERSION}"
 PREV_TAG="v${CURRENT_VERSION}"
+RELEASE_BRANCH="release/${NEW_TAG}"
 
 # Git checks
 IN_GIT_REPO=false
+CURRENT_BRANCH=""
 if command -v git &>/dev/null && git -C "$SCRIPT_DIR" rev-parse --is-inside-work-tree &>/dev/null; then
     IN_GIT_REPO=true
+    CURRENT_BRANCH=$(git -C "$SCRIPT_DIR" symbolic-ref --short HEAD 2>/dev/null || true)
 fi
 
 if [ "$NO_COMMIT" = false ] && [ "$IN_GIT_REPO" = false ]; then
     log_error "Not inside a Git repository: $SCRIPT_DIR (use --no-commit to update files only)."
     exit 1
+fi
+
+TARGET_BRANCH="$RELEASE_BRANCH"
+if [ "$CREATE_BRANCH" = false ] || [ "$NO_COMMIT" = true ]; then
+    TARGET_BRANCH="${CURRENT_BRANCH:-HEAD}"
+fi
+
+if [ "$OPEN_PR" = true ] && [ "$CREATE_BRANCH" = false ]; then
+    if [ -z "$CURRENT_BRANCH" ] || [ "$CURRENT_BRANCH" = "main" ] || [ "$CURRENT_BRANCH" = "master" ]; then
+        log_error "--pr with --current-branch requires being on a non-default feature branch."
+        exit 1
+    fi
 fi
 
 if [ "$IN_GIT_REPO" = true ]; then
@@ -215,11 +268,26 @@ if [ "$IN_GIT_REPO" = true ]; then
         exit 1
     fi
 
+    if [ "$NO_COMMIT" = false ] && [ "$CREATE_BRANCH" = true ]; then
+        if git -C "$SCRIPT_DIR" rev-parse -q --verify "refs/heads/${RELEASE_BRANCH}" &>/dev/null; then
+            log_error "Git branch ${RELEASE_BRANCH} already exists."
+            exit 1
+        fi
+    fi
+
     if [ "$DRY_RUN" = false ] && [ "$ALLOW_DIRTY" = false ]; then
         if [ -n "$(git -C "$SCRIPT_DIR" status --porcelain)" ]; then
             log_error "Working tree is dirty. Commit or stash changes before releasing."
             exit 1
         fi
+    fi
+fi
+
+GH_BIN=""
+if [ "$OPEN_PR" = true ] && [ "$DRY_RUN" = false ]; then
+    if ! GH_BIN=$(find_gh_bin); then
+        log_error "--pr requires GitHub CLI (gh) to be installed."
+        exit 1
     fi
 fi
 
@@ -244,14 +312,20 @@ if [ "$DRY_RUN" = true ]; then
     echo "  New version:     $NEW_VERSION ($NEW_TAG)"
     echo "  Release date:    $RELEASE_DATE"
     echo "  Actions:"
+    if [ "$NO_COMMIT" = false ] && [ "$CREATE_BRANCH" = true ]; then
+        echo "    - Create and switch to branch '$RELEASE_BRANCH'"
+    fi
     echo "    - Update $VERSION_FILE -> $NEW_VERSION"
     if [ "$HAS_CHANGELOG" = true ]; then
         echo "    - Update $CHANGELOG_FILE -> add '## [$NEW_VERSION] - $RELEASE_DATE' and compare links"
     fi
     if [ "$NO_COMMIT" = false ]; then
-        echo "    - Commit VERSION$([ "$HAS_CHANGELOG" = true ] && echo ' and CHANGELOG.md') with message 'chore(release): $NEW_TAG'"
-        if [ "$NO_TAG" = false ]; then
-            echo "    - Create annotated Git tag '$NEW_TAG' ('Release $NEW_TAG')"
+        echo "    - Commit VERSION$([ "$HAS_CHANGELOG" = true ] && echo ' and CHANGELOG.md') on '$TARGET_BRANCH' with message 'chore(release): $NEW_TAG'"
+        if [ "$CREATE_TAG" = true ]; then
+            echo "    - Create local annotated Git tag '$NEW_TAG' ('Release $NEW_TAG')"
+        fi
+        if [ "$OPEN_PR" = true ]; then
+            echo "    - Push '$TARGET_BRANCH' to origin and open a GitHub PR targeting main"
         fi
     fi
     exit 0
@@ -336,6 +410,11 @@ update_changelog_file() {
     fi
 }
 
+if [ "$NO_COMMIT" = false ] && [ "$CREATE_BRANCH" = true ]; then
+    git -C "$SCRIPT_DIR" checkout -q -b "$RELEASE_BRANCH"
+    log_success "Switched to new release branch ${RELEASE_BRANCH}"
+fi
+
 update_version_file
 log_success "Updated VERSION: $CURRENT_VERSION -> $NEW_VERSION"
 
@@ -345,7 +424,7 @@ if [ "$HAS_CHANGELOG" = true ]; then
 fi
 
 if [ "$NO_COMMIT" = true ]; then
-    log_info "Skipped git commit and tag (--no-commit)."
+    log_info "Skipped branch creation, commit, tag, and PR (--no-commit)."
     exit 0
 fi
 
@@ -356,19 +435,49 @@ fi
 
 git -C "$SCRIPT_DIR" add -- "${FILES_TO_ADD[@]}"
 git -C "$SCRIPT_DIR" commit -m "chore(release): ${NEW_TAG}"
-log_success "Created release commit for ${NEW_TAG}"
+log_success "Created release commit for ${NEW_TAG} on ${TARGET_BRANCH}"
 
-if [ "$NO_TAG" = false ]; then
+if [ "$CREATE_TAG" = true ]; then
     git -C "$SCRIPT_DIR" tag -a "$NEW_TAG" -m "Release ${NEW_TAG}"
-    log_success "Created annotated tag ${NEW_TAG}"
-else
-    log_info "Skipped git tag creation (--no-tag)."
+    log_success "Created local annotated tag ${NEW_TAG}"
+fi
+
+if [ "$OPEN_PR" = true ]; then
+    git -C "$SCRIPT_DIR" push -u origin "$TARGET_BRANCH"
+    PR_BODY_FILE=$(mktemp)
+    trap 'rm -f -- "$PR_BODY_FILE"' EXIT
+    {
+        echo "## Release ${NEW_TAG}"
+        echo ""
+        echo "Merging this PR into \`main\` will trigger \`.github/workflows/release.yml\` to run end-to-end tests, create annotated tag \`${NEW_TAG}\`, and publish the GitHub Release."
+        if [ "$HAS_CHANGELOG" = true ]; then
+            NOTES=$(awk -v ver="$NEW_VERSION" '
+                index($0, "## [" ver "]") == 1 { in_section = 1; next }
+                in_section && (index($0, "## [") == 1 || $0 ~ /^\[[^]]+\]:[[:space:]]+https?:\/\//) { exit }
+                in_section { print }
+            ' "$CHANGELOG_FILE")
+            if [ -n "$(printf '%s' "$NOTES" | tr -d '[:space:]')" ]; then
+                echo ""
+                echo "### Changelog"
+                printf '%s\n' "$NOTES"
+            fi
+        fi
+    } > "$PR_BODY_FILE"
+    (cd "$SCRIPT_DIR" && "$GH_BIN" pr create --base main --head "$TARGET_BRANCH" --title "chore(release): ${NEW_TAG}" --body-file "$PR_BODY_FILE")
+    log_success "Opened release PR for ${NEW_TAG}."
+    exit 0
 fi
 
 echo ""
-log_info "Release ${BOLD}${NEW_TAG}${RESET} is ready locally. To publish:"
-if [ "$NO_TAG" = false ]; then
-    echo "  git push origin main --follow-tags"
+log_info "Release branch ${BOLD}${TARGET_BRANCH}${RESET} is ready locally."
+if [ "$CREATE_BRANCH" = true ]; then
+    echo "  1. Push the release branch:"
+    echo "       git push -u origin ${TARGET_BRANCH}"
+    echo "  2. Open and merge a PR into main; GitHub Actions will automatically tag ${NEW_TAG} and publish the GitHub Release."
+elif [ "$CREATE_TAG" = true ]; then
+    echo "  Push the branch and tag when ready:"
+    echo "       git push origin ${TARGET_BRANCH} --follow-tags"
 else
-    echo "  git push origin main"
+    echo "  Push the branch and open a PR into main:"
+    echo "       git push -u origin ${TARGET_BRANCH}"
 fi

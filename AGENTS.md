@@ -55,7 +55,7 @@ CI runs `install.sh` and `tests/run_tests.sh` on `ubuntu-latest` and `ubuntu-22.
 ## Architecture
 
 - `VERSION` stores the current Semantic Version (`X.Y.Z`) and `CHANGELOG.md` tracks release history in Keep a Changelog format.
-- `release.sh` validates the repository, bumps `VERSION`, updates `CHANGELOG.md`, runs isolated checks, commits, and creates annotated `vX.Y.Z` Git tags (`--dry-run` previews without mutating files or Git state).
+- `release.sh` validates the repository, creates a `release/vX.Y.Z` branch by default, bumps `VERSION`, updates `CHANGELOG.md`, runs isolated checks, and commits for a PR into `main` (with optional `--pr`, `--current-branch`, `--tag`, and `--dry-run`). Merging an unreleased `VERSION` to `main` triggers `.github/workflows/release.yml` to run full end-to-end tests, create the annotated `vX.Y.Z` tag, and publish the GitHub Release.
 - `install.sh` selects components interactively or via `--only`/`--all`; Codespaces defaults to unattended full installation. It detects the target user/home, installs selected tools/plugins, backs up changed configs before copying or modifying them, and records the installed version in `~/.local/state/dotfiles/version`. `--dry-run` and `--version` must not mutate the environment.
 - WSL support targets Ubuntu/Debian distributions and uses the same apt-based installer path as other Debian-family environments; `doctor.sh` detects WSL through its environment variable or kernel release string.
 - `.bash_aliases` defines PATH setup, shell/Git shortcuts, `fzf` bindings, and helper functions (`wiki`, `env-status`, `test-env`, `today`).

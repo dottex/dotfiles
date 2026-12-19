@@ -63,7 +63,7 @@ cat > "$TEST_REPO/CHANGELOG.md" <<'EOF'
 [0.8.0]: https://github.com/dottex/dotfiles/compare/v1.0-legacy...v0.8.0
 EOF
 
-git -C "$TEST_REPO" init -q
+git -C "$TEST_REPO" init -q -b main
 git -C "$TEST_REPO" config user.name testuser
 git -C "$TEST_REPO" config user.email test@example.invalid
 git -C "$TEST_REPO" add release.sh VERSION CHANGELOG.md
@@ -72,9 +72,11 @@ git -C "$TEST_REPO" tag -a v0.8.0 -m "Release v0.8.0"
 
 INITIAL_HEAD=$(git -C "$TEST_REPO" rev-parse HEAD)
 
-# Dry-run previews do not mutate files or git state
+# Dry-run previews do not mutate files, branches, or tags
 DRY_PATCH=$(bash "$TEST_REPO/release.sh" patch --dry-run --date 2026-12-20)
-[[ "$DRY_PATCH" == *"0.8.1 (v0.8.1)"* ]]
+[[ "$DRY_PATCH" == *"0.8.1 (v0.8.1)"* && "$DRY_PATCH" == *"release/v0.8.1"* ]]
+DRY_PR=$(bash "$TEST_REPO/release.sh" patch --pr --dry-run --date 2026-12-20)
+[[ "$DRY_PR" == *"open a GitHub PR targeting main"* ]]
 DRY_MINOR=$(bash "$TEST_REPO/release.sh" minor --dry-run --date 2026-12-20)
 [[ "$DRY_MINOR" == *"0.9.0 (v0.9.0)"* ]]
 DRY_MAJOR=$(bash "$TEST_REPO/release.sh" major --dry-run --date 2026-12-20)
@@ -84,10 +86,11 @@ DRY_EXPLICIT=$(bash "$TEST_REPO/release.sh" 0.9.5 --dry-run --date 2026-12-20)
 
 [ "$(tr -d '[:space:]' < "$TEST_REPO/VERSION")" = "0.8.0" ]
 [ "$(git -C "$TEST_REPO" rev-parse HEAD)" = "$INITIAL_HEAD" ]
+[ "$(git -C "$TEST_REPO" symbolic-ref --short HEAD)" = "main" ]
 [ "$(git -C "$TEST_REPO" tag -l)" = "v0.8.0" ]
 
 # Error cases must fail without mutating state
-for bad_args in "" "--current 0.8.1" "v0.9.0" "01.0.0" "0.8" "0.8.0" "0.7.9" "patch --date 2026/12/20" "patch --allow-dirty" "--unknown"; do
+for bad_args in "" "--current 0.8.1" "v0.9.0" "01.0.0" "0.8" "0.8.0" "0.7.9" "patch --date 2026/12/20" "patch --allow-dirty" "patch --no-commit --tag" "patch --no-commit --pr" "patch --current-branch --pr" "--unknown"; do
     read -r -a arg_list <<< "$bad_args"
     if bash "$TEST_REPO/release.sh" "${arg_list[@]}" >/dev/null 2>&1; then
         echo "Expected release.sh $bad_args to fail" >&2
@@ -111,12 +114,24 @@ if bash "$TEST_REPO/release.sh" patch --skip-tests >/dev/null 2>&1; then
 fi
 git -C "$TEST_REPO" tag -d v0.8.1 >/dev/null
 
-# Real patch bump (0.8.0 -> 0.8.1)
+# Existing release branch rejection
+git -C "$TEST_REPO" branch release/v0.8.1
+if bash "$TEST_REPO/release.sh" patch --skip-tests >/dev/null 2>&1; then
+    echo "Expected release.sh to reject existing branch release/v0.8.1" >&2
+    exit 1
+fi
+git -C "$TEST_REPO" branch -D release/v0.8.1 >/dev/null
+
+# Default PR-first patch bump (0.8.0 -> 0.8.1): creates release/v0.8.1, leaves main untouched, no local tag
 bash "$TEST_REPO/release.sh" patch --skip-tests --date 2026-12-20 >/dev/null
+[ "$(git -C "$TEST_REPO" symbolic-ref --short HEAD)" = "release/v0.8.1" ]
+[ "$(git -C "$TEST_REPO" rev-parse main)" = "$INITIAL_HEAD" ]
 [ "$(tr -d '[:space:]' < "$TEST_REPO/VERSION")" = "0.8.1" ]
 [ "$(git -C "$TEST_REPO" log -1 --pretty=%s)" = "chore(release): v0.8.1" ]
-[ "$(git -C "$TEST_REPO" cat-file -t v0.8.1)" = "tag" ]
-[ "$(git -C "$TEST_REPO" describe --tags --exact-match HEAD)" = "v0.8.1" ]
+if git -C "$TEST_REPO" rev-parse -q --verify refs/tags/v0.8.1 >/dev/null; then
+    echo "Expected default PR-first release.sh not to create local tag v0.8.1" >&2
+    exit 1
+fi
 grep -qx '## \[Unreleased\]' "$TEST_REPO/CHANGELOG.md"
 grep -qx '## \[0.8.1\] - 2026-12-20' "$TEST_REPO/CHANGELOG.md"
 grep -qxF '[Unreleased]: https://github.com/dottex/dotfiles/compare/v0.8.1...HEAD' "$TEST_REPO/CHANGELOG.md"
@@ -130,30 +145,35 @@ awk '
     END { exit !found }
 ' "$TEST_REPO/CHANGELOG.md"
 
-# Real minor bump (0.8.1 -> 0.9.0)
-bash "$TEST_REPO/release.sh" minor --skip-tests --date 2026-12-21 >/dev/null
+# Minor bump with --current-branch --tag (0.8.1 -> 0.9.0) commits in place and creates annotated tag
+bash "$TEST_REPO/release.sh" minor --current-branch --tag --skip-tests --date 2026-12-21 >/dev/null
+[ "$(git -C "$TEST_REPO" symbolic-ref --short HEAD)" = "release/v0.8.1" ]
 [ "$(tr -d '[:space:]' < "$TEST_REPO/VERSION")" = "0.9.0" ]
+[ "$(git -C "$TEST_REPO" cat-file -t v0.9.0)" = "tag" ]
 [ "$(git -C "$TEST_REPO" describe --tags --exact-match HEAD)" = "v0.9.0" ]
 
-# Real major bump (0.9.0 -> 1.0.0)
-bash "$TEST_REPO/release.sh" major --skip-tests --date 2026-12-22 >/dev/null
+# Major bump with --current-branch --tag (0.9.0 -> 1.0.0)
+bash "$TEST_REPO/release.sh" major --current-branch --tag --skip-tests --date 2026-12-22 >/dev/null
 [ "$(tr -d '[:space:]' < "$TEST_REPO/VERSION")" = "1.0.0" ]
 [ "$(git -C "$TEST_REPO" describe --tags --exact-match HEAD)" = "v1.0.0" ]
 
-# Explicit version with --no-tag (1.0.0 -> 1.2.3)
-bash "$TEST_REPO/release.sh" 1.2.3 --no-tag --skip-tests --date 2026-12-23 >/dev/null
+# Explicit version on new release branch (1.0.0 -> 1.2.3)
+bash "$TEST_REPO/release.sh" 1.2.3 --skip-tests --date 2026-12-23 >/dev/null
+[ "$(git -C "$TEST_REPO" symbolic-ref --short HEAD)" = "release/v1.2.3" ]
 [ "$(tr -d '[:space:]' < "$TEST_REPO/VERSION")" = "1.2.3" ]
 [ "$(git -C "$TEST_REPO" log -1 --pretty=%s)" = "chore(release): v1.2.3" ]
 if git -C "$TEST_REPO" rev-parse -q --verify refs/tags/v1.2.3 >/dev/null; then
-    echo "Expected --no-tag to skip creating v1.2.3" >&2
+    echo "Expected branch release not to create local tag v1.2.3" >&2
     exit 1
 fi
 
-# --no-commit updates files only without committing or tagging
+# --no-commit updates files only without switching branches, committing, or tagging
 BEFORE_NO_COMMIT=$(git -C "$TEST_REPO" rev-parse HEAD)
+BEFORE_BRANCH=$(git -C "$TEST_REPO" symbolic-ref --short HEAD)
 bash "$TEST_REPO/release.sh" patch --no-commit --skip-tests --date 2026-12-24 >/dev/null
 [ "$(tr -d '[:space:]' < "$TEST_REPO/VERSION")" = "1.2.4" ]
 [ "$(git -C "$TEST_REPO" rev-parse HEAD)" = "$BEFORE_NO_COMMIT" ]
+[ "$(git -C "$TEST_REPO" symbolic-ref --short HEAD)" = "$BEFORE_BRANCH" ]
 if git -C "$TEST_REPO" rev-parse -q --verify refs/tags/v1.2.4 >/dev/null; then
     echo "Expected --no-commit to skip creating v1.2.4" >&2
     exit 1

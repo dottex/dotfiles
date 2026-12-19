@@ -140,11 +140,11 @@ This repository follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR
 ```bash
 ./release.sh --current         # Print current version
 ./release.sh patch --dry-run   # Preview a patch bump (e.g. 0.8.0 -> 0.8.1)
-./release.sh minor             # Bump minor version, update CHANGELOG.md, commit, and create annotated tag
-git push origin main --follow-tags
+./release.sh minor             # Create release/vX.Y.Z branch, bump VERSION & CHANGELOG.md, and commit
+./release.sh minor --pr        # Same as above, plus push the branch and open a PR into main
 ```
 
-Pushing a SemVer tag (`vX.Y.Z`) triggers `.github/workflows/release.yml`, which validates the tag against `VERSION` and `CHANGELOG.md`, runs the regression checks, and publishes a GitHub Release.
+Merging a PR with an unreleased `VERSION` (and matching `CHANGELOG.md` entry) into `main` automatically triggers `.github/workflows/release.yml`, which runs the full end-to-end test suite on Ubuntu `latest` and `22.04`, creates and pushes the annotated `vX.Y.Z` tag on `main`, and publishes the GitHub Release. Manual `vX.Y.Z` tag pushes on `main` are also supported and validated.
 
 ---
 
