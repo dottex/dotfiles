@@ -673,9 +673,16 @@ for name, args, data, expected, installed in cases:
     while process.poll() is None and time.monotonic() < deadline:
         if select.select([master], [], [], 0.1)[0]:
             try:
-                os.read(master, 65536)
+                if not os.read(master, 65536):
+                    break
             except OSError:
                 break
+    remaining = deadline - time.monotonic()
+    if process.poll() is None and remaining > 0:
+        try:
+            process.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            pass
     if process.poll() is None:
         os.killpg(process.pid, signal.SIGKILL)
         process.wait()
