@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Developer tool setup including Timewarrior (`timew`), Taskbook (`tb`), devtodo (`todo`), `ghq`, `fzf`, `tmux`, and native Vim 8+ packages with Vimwiki (`~/wiki`).
 - NVM auto-detection preserving version isolation alongside system Node `~/.npm-global` global prefix setup.
 - Environment diagnostics CLI (`doctor.sh`) with colorized full, `--summary`, and `--json` reports covering platform, tools, dotfiles sync, PATH, Vim plugins, and version status.
-- Standalone tmux configuration (`.tmux.conf`) including `prefix + R` config reload keybinding.
+- Standalone tmux configuration (`.tmux.conf`) including `prefix + R` config reload keybinding and status bar dotfiles version display.
 - Bash aliases, PATH setup, `fzf` shell integration, and helper functions (`.bash_aliases`: `wiki`, `env-status`, `test-env`, `today`).
 - Automated test suite (`tests/run_tests.sh` and isolated regression test scripts) with GitHub Actions CI.
 - Semantic Versioning and Git tagging system: `VERSION` file, `CHANGELOG.md`, `./release.sh` helper, `--version`/`-v` flags in `install.sh` and `doctor.sh`, installed version tracking (`~/.local/state/dotfiles/version`), and tag-driven GitHub Release workflow.

@@ -115,6 +115,7 @@ tw track 9am - 11am Project # Track a past block of time
 
 ### tmux
 - Press `Ctrl+b` then `R` (`Shift+R`) inside tmux to reload `~/.tmux.conf` without overriding the default `Ctrl+b, r` (`refresh-client`).
+- The right side of the tmux status bar displays the installed dotfiles version from `~/.local/state/dotfiles/version` (e.g. `v0.8.0`) captured when tmux launches, and refreshes it when the configuration is reloaded (`Ctrl+b, R`).
 
 ### Daily Helper Command
 ```bash

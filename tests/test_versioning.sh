@@ -180,4 +180,52 @@ if bash "$GATE_REPO/release.sh" patch >/dev/null 2>&1; then
 fi
 [ "$(tr -d '[:space:]' < "$GATE_REPO/VERSION")" = "0.8.0" ]
 
+# ----------------------------------------------------------------------------
+# 4. tmux status bar displays version at launch and updates only on reload
+# ----------------------------------------------------------------------------
+if command -v tmux >/dev/null 2>&1; then
+    TMUX_TEST_HOME="$TMP_DIR/tmux-home"
+    TMUX_SOCK="$TMP_DIR/tmux-ver.sock"
+    mkdir -p "$TMUX_TEST_HOME/.local/state/dotfiles"
+    printf '%s\n' "$CURRENT_VERSION" > "$TMUX_TEST_HOME/.local/state/dotfiles/version"
+    cp "$REPO_DIR/.tmux.conf" "$TMUX_TEST_HOME/.tmux.conf"
+
+    # Clean source-file produces no warnings or errors (both with and without version file)
+    TMUX_PARSE_OUT="$TMP_DIR/tmux-parse.out"
+    HOME="$TMUX_TEST_HOME" tmux -S "$TMUX_SOCK" -f /dev/null start-server \; source-file "$TMUX_TEST_HOME/.tmux.conf" \; kill-server >"$TMUX_PARSE_OUT" 2>&1
+    test ! -s "$TMUX_PARSE_OUT"
+    HOME="$EMPTY_HOME" tmux -S "$TMUX_SOCK" -f /dev/null start-server \; source-file "$TMUX_TEST_HOME/.tmux.conf" \; kill-server >"$TMUX_PARSE_OUT" 2>&1
+    test ! -s "$TMUX_PARSE_OUT"
+
+    # Launch tmux with CURRENT_VERSION -> status-right renders v<CURRENT_VERSION>
+    HOME="$TMUX_TEST_HOME" tmux -S "$TMUX_SOCK" -f "$TMUX_TEST_HOME/.tmux.conf" new-session -d -s vercheck
+    RENDERED=$(HOME="$TMUX_TEST_HOME" tmux -S "$TMUX_SOCK" display-message -p '#{T:status-right}')
+    [[ "$RENDERED" == *"v${CURRENT_VERSION}  "* ]]
+
+    # Updating version file on disk does NOT change running tmux until reload
+    printf '0.9.0\n' > "$TMUX_TEST_HOME/.local/state/dotfiles/version"
+    RENDERED_BEFORE_RELOAD=$(HOME="$TMUX_TEST_HOME" tmux -S "$TMUX_SOCK" display-message -p '#{T:status-right}')
+    [[ "$RENDERED_BEFORE_RELOAD" == *"v${CURRENT_VERSION}  "* ]]
+    [[ "$RENDERED_BEFORE_RELOAD" != *"v0.9.0"* ]]
+
+    # Reloading config updates status-right to the new version
+    HOME="$TMUX_TEST_HOME" tmux -S "$TMUX_SOCK" source-file "$TMUX_TEST_HOME/.tmux.conf"
+    RENDERED_AFTER_RELOAD=$(HOME="$TMUX_TEST_HOME" tmux -S "$TMUX_SOCK" display-message -p '#{T:status-right}')
+    [[ "$RENDERED_AFTER_RELOAD" == *"v0.9.0  "* ]]
+
+    # Malformed version clears @dotfiles_version on reload
+    printf '%s\n' '-bad-version' > "$TMUX_TEST_HOME/.local/state/dotfiles/version"
+    HOME="$TMUX_TEST_HOME" tmux -S "$TMUX_SOCK" source-file "$TMUX_TEST_HOME/.tmux.conf"
+    RENDERED_BAD=$(HOME="$TMUX_TEST_HOME" tmux -S "$TMUX_SOCK" display-message -p '#{T:status-right}')
+    [[ "$RENDERED_BAD" != *"-bad-version"* && "$RENDERED_BAD" != *"v0.9.0"* ]]
+
+    # Missing version file clears @dotfiles_version cleanly on reload
+    rm -f "$TMUX_TEST_HOME/.local/state/dotfiles/version"
+    HOME="$TMUX_TEST_HOME" tmux -S "$TMUX_SOCK" source-file "$TMUX_TEST_HOME/.tmux.conf"
+    RENDERED_MISSING=$(HOME="$TMUX_TEST_HOME" tmux -S "$TMUX_SOCK" display-message -p '#{T:status-right}')
+    [[ "$RENDERED_MISSING" != *"v${CURRENT_VERSION}"* ]]
+
+    HOME="$TMUX_TEST_HOME" tmux -S "$TMUX_SOCK" kill-server >/dev/null 2>&1 || true
+fi
+
 echo "Versioning and release checks passed"

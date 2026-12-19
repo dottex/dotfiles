@@ -299,6 +299,13 @@ else
     skip "tmux or ~/.tmux.conf not present"
 fi
 
+begin_test "tmux status-right includes dotfiles version indicator"
+if [ -f "$TARGET_HOME/.tmux.conf" ] && grep -q '\.local/state/dotfiles/version' "$TARGET_HOME/.tmux.conf"; then
+    pass "status-right reads ~/.local/state/dotfiles/version"
+else
+    fail "status-right does not reference ~/.local/state/dotfiles/version"
+fi
+
 begin_test ".bash_aliases helper behavior"
 if bash "$SCRIPT_DIR/test_bash_aliases.sh"; then
     pass "bash aliases helper checks passed"
