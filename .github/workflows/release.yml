@@ -2,17 +2,28 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       - 'v[0-9]+.[0-9]+.[0-9]+-*'
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  release:
-    name: Validate & Publish Release
+  prepare:
+    name: Validate & Check Release
     runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+      create_tag: ${{ steps.check.outputs.create_tag }}
 
     steps:
       - name: Checkout repository
@@ -20,22 +31,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Validate tag against VERSION and CHANGELOG.md
+      - name: Determine release state and validate metadata
+        id: check
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-
-          if [[ "$TAG_NAME" != v* ]]; then
-            echo "Error: Tag '$TAG_NAME' must start with 'v'." >&2
-            exit 1
-          fi
-
-          TAG_VERSION="${TAG_NAME#v}"
-          if ! [[ "$TAG_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Error: Tag version '$TAG_VERSION' is not valid SemVer." >&2
-            exit 1
-          fi
 
           if [ ! -f VERSION ]; then
             echo "Error: VERSION file not found." >&2
@@ -43,37 +45,174 @@ jobs:
           fi
 
           FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
-          if [ "$TAG_VERSION" != "$FILE_VERSION" ]; then
-            echo "Error: Git tag ($TAG_NAME -> $TAG_VERSION) does not match VERSION ($FILE_VERSION)." >&2
+          SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+
+          if ! [[ "$FILE_VERSION" =~ $SEMVER_RE ]]; then
+            echo "Error: VERSION ('$FILE_VERSION') is not valid SemVer." >&2
             exit 1
           fi
 
-          if [ ! -f CHANGELOG.md ] || ! grep -Fq "## [${TAG_VERSION}]" CHANGELOG.md; then
-            echo "Error: CHANGELOG.md is missing an entry for '## [${TAG_VERSION}]'." >&2
-            exit 1
+          if [ "$REF_TYPE" = "branch" ]; then
+            TAG_NAME="v${FILE_VERSION}"
+            if git rev-parse -q --verify "refs/tags/${TAG_NAME}" >/dev/null 2>&1 || \
+               [ -n "$(git ls-remote --tags origin "refs/tags/${TAG_NAME}")" ]; then
+              echo "Tag ${TAG_NAME} already exists; skipping release."
+              {
+                echo "should_release=false"
+                echo "version=${FILE_VERSION}"
+                echo "tag=${TAG_NAME}"
+                echo "create_tag=false"
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            if [ ! -f CHANGELOG.md ] || ! grep -Fq "## [${FILE_VERSION}]" CHANGELOG.md; then
+              echo "Error: VERSION is ${FILE_VERSION} (unreleased), but CHANGELOG.md is missing an entry for '## [${FILE_VERSION}]'." >&2
+              exit 1
+            fi
+
+            echo "Ready to auto-tag and release ${TAG_NAME} from main."
+            {
+              echo "should_release=true"
+              echo "version=${FILE_VERSION}"
+              echo "tag=${TAG_NAME}"
+              echo "create_tag=true"
+            } >> "$GITHUB_OUTPUT"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            TAG_NAME="$REF_NAME"
+            if [[ "$TAG_NAME" != v* ]]; then
+              echo "Error: Tag '${TAG_NAME}' must start with 'v'." >&2
+              exit 1
+            fi
+
+            TAG_VERSION="${TAG_NAME#v}"
+            if ! [[ "$TAG_VERSION" =~ $SEMVER_RE ]]; then
+              echo "Error: Tag version '${TAG_VERSION}' is not valid SemVer." >&2
+              exit 1
+            fi
+
+            if [ "$TAG_VERSION" != "$FILE_VERSION" ]; then
+              echo "Error: Git tag (${TAG_NAME} -> ${TAG_VERSION}) does not match VERSION (${FILE_VERSION})." >&2
+              exit 1
+            fi
+
+            git fetch origin main:refs/remotes/origin/main --quiet
+            if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+              echo "Error: Tagged commit $(git rev-parse --short HEAD) is not reachable from origin/main." >&2
+              exit 1
+            fi
+
+            if [ ! -f CHANGELOG.md ] || ! grep -Fq "## [${TAG_VERSION}]" CHANGELOG.md; then
+              echo "Error: CHANGELOG.md is missing an entry for '## [${TAG_VERSION}]'." >&2
+              exit 1
+            fi
+
+            echo "Validated tag ${TAG_NAME} on main against VERSION and CHANGELOG.md."
+            {
+              echo "should_release=true"
+              echo "version=${TAG_VERSION}"
+              echo "tag=${TAG_NAME}"
+              echo "create_tag=false"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "Unsupported ref_type '${REF_TYPE}'; skipping release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
           fi
 
-          echo "Validated tag $TAG_NAME against VERSION ($FILE_VERSION) and CHANGELOG.md."
+  test:
+    name: End-to-End Tests on ${{ matrix.os }}
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-22.04]
+
+    steps:
+      - name: Checkout dotfiles
+        uses: actions/checkout@v4
+        with:
+          path: dotfiles
 
       - name: Run syntax checks and isolated regression tests
         run: |
           set -euo pipefail
-          for script in install.sh doctor.sh release.sh .bash_aliases tests/*.sh; do
+          for script in dotfiles/install.sh dotfiles/doctor.sh dotfiles/release.sh dotfiles/.bash_aliases dotfiles/tests/*.sh; do
             bash -n "$script"
           done
-          bash tests/test_versioning.sh
-          bash tests/test_doctor.sh
-          bash tests/test_installer.sh
-          bash tests/test_install_devtodo.sh
-          bash tests/test_bash_aliases.sh
+          bash dotfiles/tests/test_versioning.sh
+          bash dotfiles/tests/test_doctor.sh
+          bash dotfiles/tests/test_installer.sh
+          bash dotfiles/tests/test_install_devtodo.sh
+          bash dotfiles/tests/test_bash_aliases.sh
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq timewarrior tmux fzf vim git curl wget unzip nodejs npm
+
+      - name: Run install.sh
+        run: bash dotfiles/install.sh --all --yes
+        env:
+          HOME: /home/runner
+          USER: runner
+
+      - name: Verify devtodo and tmux
+        run: |
+          todo --version
+          tmux -V
+
+      - name: Reload PATH
+        run: echo "$HOME/.local/bin:$HOME/.npm-global/bin" >> $GITHUB_PATH
+
+      - name: Run automated test suite
+        run: |
+          chmod +x dotfiles/tests/run_tests.sh dotfiles/tests/test_helpers.sh dotfiles/doctor.sh
+          dotfiles/tests/run_tests.sh
+
+      - name: Smoke-test doctor.sh modes
+        run: |
+          dotfiles/doctor.sh
+          dotfiles/doctor.sh --json
+          dotfiles/doctor.sh --summary
+
+  publish:
+    name: Tag & Publish GitHub Release
+    needs: [prepare, test]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create and push annotated tag
+        if: needs.prepare.outputs.create_tag == 'true'
+        env:
+          TAG_NAME: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG_NAME}")" ]; then
+            echo "Tag ${TAG_NAME} already exists on origin; skipping tag creation."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG_NAME" -m "Release ${TAG_NAME}" "$GITHUB_SHA"
+          git push origin "refs/tags/${TAG_NAME}"
+          echo "Created and pushed annotated tag ${TAG_NAME} on ${GITHUB_SHA}."
 
       - name: Extract release notes from CHANGELOG.md
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          TAG_VERSION="${TAG_NAME#v}"
-          awk -v ver="$TAG_VERSION" '
+          awk -v ver="$RELEASE_VERSION" '
             index($0, "## [" ver "]") == 1 { in_section = 1; next }
             in_section && (index($0, "## [") == 1 || $0 ~ /^\[[^]]+\]:[[:space:]]+https?:\/\//) { exit }
             in_section { print }
@@ -82,11 +221,11 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            echo "Release $TAG_NAME already exists; skipping creation."
+            echo "Release ${TAG_NAME} already exists; skipping creation."
             exit 0
           fi
 
