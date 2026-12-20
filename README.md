@@ -159,7 +159,7 @@ Run the redacted privacy scanner before publishing changes:
 
 The scanner checks tracked files, committed history, GitHub workflow/configuration files, Git remotes, and local Git/GitHub identity settings. High-risk credentials fail the check; lower-confidence personal-data and identity findings warn without printing matched values. When `gh` is authenticated, it derives the account's anonymous `users.noreply.github.com` address and warns if `git config user.email` does not match it. GitHub Actions runs the same check for pushes and pull requests, and the custom `.github/agents/privacy-leakage.agent.md` provides the review instructions for an agent or pre-commit integration.
 
-History findings are reported as `COMMIT:PATH:LINE`. To suppress a reviewed false positive, add `privacy-check: allow` in a comment on that line, or add a path pattern to `.privacy-scanignore`. For lines already committed, use the reported `COMMIT:PATH` as the pattern. Rotate real credentials instead of suppressing them.
+History scans need a full clone and stop with an error in a shallow one. Findings are reported as `COMMIT:PATH:LINE`. To suppress a reviewed false positive, add `privacy-check: allow` in a comment on that line, or add a path pattern to `.privacy-scanignore`. For lines already committed, use the reported `COMMIT:PATH` as the pattern. Rotate real credentials instead of suppressing them.
 
 ---
 

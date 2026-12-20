@@ -211,6 +211,20 @@ assert_contains "$pushurl_output" "remote-credentials"
 assert_contains "$pushurl_output" "remote.origin.pushurl"
 assert_not_contains "$pushurl_output" "123456789012345678901234567890"
 
+# A username alone is not a credential; a password or opaque token is.
+userinfo_repo="$TMP_DIR/userinfo"
+mkdir "$userinfo_repo"
+git -C "$userinfo_repo" init -q
+git -C "$userinfo_repo" remote add origin "https://example.invalid/org/repo.git"
+for userinfo in alice alice: my-organisation-build-bot; do
+    git -C "$userinfo_repo" remote set-url origin "https://${userinfo}@example.invalid/org/repo.git"
+    assert_status 0 bash "$SCANNER" --repo "$userinfo_repo" --identity
+done
+for userinfo in "$fake_userinfo" ":$fake_value" "$fake_token" "glpat-""abc123def456ghi789jk"; do
+    git -C "$userinfo_repo" remote set-url origin "https://${userinfo}@example.invalid/org/repo.git"
+    assert_status 1 bash "$SCANNER" --repo "$userinfo_repo" --identity
+done
+
 rules_repo="$TMP_DIR/rules"
 mkdir "$rules_repo"
 git -C "$rules_repo" init -q
@@ -311,6 +325,9 @@ for secret_line in \
     "Api_Key: $fake_value" \
     "\"password\": \"$fake_value\"" \
     "'token': '$fake_value'" \
+    "AWS_SECRET_ACCESS_KEY=$fake_value" \
+    "SECRET_KEY=$fake_value" \
+    "secretKey: \"$fake_value\"" \
     "$fake_pat" \
     "$fake_pgp_key_header" \
     "$fake_ssh2_key_header"; do
@@ -371,6 +388,27 @@ assert_status 0 bash "$SCANNER" --repo "$marker_repo" --history
 printf 'token = %s\n' "$fake_value" >> "$marker_repo/config.txt"
 assert_status 1 bash "$SCANNER" --repo "$marker_repo" --files
 
+# The marker also covers warnings, and one line gives one warning per rule.
+printf '%s\n' \
+    "alice@private.invalid /home/alice # privacy-check: allow" \
+    "alice@private.invalid bob@private.invalid" > "$marker_repo/config.txt"
+marker_output="$(bash "$SCANNER" --repo "$marker_repo" --files)"
+assert_contains "$marker_output" "[personal-email] config.txt:2:"
+assert_contains "$marker_output" "1 warning(s)"
+
+# Many exempt matches on one long line must stay fast, with the last one caught.
+long_repo="$TMP_DIR/long"
+mkdir "$long_repo"
+git -C "$long_repo" init -q
+{
+    seq -f 'bot%.0f@users.noreply.github.com' 20000 | tr '\n' ' '
+    printf 'alice@private.invalid\n'
+} > "$long_repo/long.txt"
+git -C "$long_repo" add long.txt
+long_output="$(timeout 30 bash "$SCANNER" --repo "$long_repo" --files)"
+assert_contains "$long_output" "[personal-email] long.txt:1:"
+assert_contains "$long_output" "1 warning(s)"
+
 # History findings name commit, path and line, even after the secret is removed.
 history_repo="$TMP_DIR/history"
 mkdir "$history_repo"
@@ -398,6 +436,11 @@ for pattern in "a file.txt" "$leak_commit:a file.txt"; do
     printf '%s\n' "$pattern" > "$TMP_DIR/history-ignore"
     assert_status 0 bash "$SCANNER" --repo "$history_repo" --config "$TMP_DIR/history-ignore" --history
 done
+# A shallow clone hides older commits, so it must not pass as clean.
+git clone -q --depth 1 "file://$history_repo" "$TMP_DIR/shallow"
+assert_status 2 bash "$SCANNER" --repo "$TMP_DIR/shallow" --history
+assert_status 2 bash "$SCANNER" --repo "$TMP_DIR/shallow" --all
+assert_status 0 bash "$SCANNER" --repo "$TMP_DIR/shallow" --files
 printf '000000000000:a file.txt\n' > "$TMP_DIR/history-ignore"
 assert_status 1 bash "$SCANNER" --repo "$history_repo" --config "$TMP_DIR/history-ignore" --history
 
