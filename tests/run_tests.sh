@@ -127,6 +127,13 @@ else
     fail "release.sh is not executable"
 fi
 
+begin_test "privacy-check.sh is executable"
+if [ -x "$REPO_DIR/privacy-check.sh" ]; then
+    pass "$REPO_DIR/privacy-check.sh is executable"
+else
+    fail "privacy-check.sh is not executable"
+fi
+
 begin_test "tests/run_tests.sh is executable"
 if [ -x "$REPO_DIR/tests/run_tests.sh" ]; then
     pass "$REPO_DIR/tests/run_tests.sh is executable"

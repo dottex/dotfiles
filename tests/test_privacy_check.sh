@@ -17,6 +17,8 @@ export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.invalid
 fake_token="ghp_""123456789012345678901234567890"
 fake_pat="github_pat_""11ABCDEFG0abcdefghijklmnop"
 fake_key_header="-----BEGIN RSA ""PRIVATE KEY-----"
+fake_pgp_key_header="-----BEGIN PGP ""PRIVATE KEY BLOCK-----"
+fake_ssh2_key_header="-----BEGIN SSH2 ENCRYPTED ""PRIVATE KEY-----"
 fake_cloud_id="AKIA""ABCDEFGHIJKLMNOP"
 fake_value="abcdefghijklmnop"
 fake_userinfo="user:password"
@@ -129,6 +131,22 @@ legacy_output="$(
 )"
 assert_not_contains "$legacy_output" "github-anonymous-email"
 
+# GitHub logins are case-preserving, while noreply emails are case-insensitive.
+cat > "$gh_bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '42\nTestUser\n'
+EOF
+mixed_case_legacy_output="$(
+    PATH="$gh_bin:/usr/bin:/bin" bash "$SCANNER" --repo "$identity_repo" --identity
+)"
+assert_not_contains "$mixed_case_legacy_output" "github-anonymous-email"
+
+git -C "$identity_repo" config user.email "42+testuser@users.noreply.github.com"
+mixed_case_canonical_output="$(
+    PATH="$gh_bin:/usr/bin:/bin" bash "$SCANNER" --repo "$identity_repo" --identity
+)"
+assert_not_contains "$mixed_case_canonical_output" "github-anonymous-email"
+
 cat > "$gh_bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf 'not-an-id\nnot a login\n'
@@ -159,7 +177,39 @@ remote_status=$?
 set -e
 [ "$remote_status" -eq 1 ]
 assert_contains "$remote_output" "remote-credentials"
+assert_contains "$remote_output" "remote.origin.url"
 assert_not_contains "$remote_output" "password"
+
+# Token-only HTTPS remotes, non-origin remotes, and pushurl are also caught.
+token_remote_repo="$TMP_DIR/token-remote"
+mkdir "$token_remote_repo"
+git -C "$token_remote_repo" init -q
+git -C "$token_remote_repo" remote add origin "https://example.invalid/org/repo.git"
+git -C "$token_remote_repo" remote add sshremote "git@example.invalid:org/repo.git"
+assert_status 0 bash "$SCANNER" --repo "$token_remote_repo" --identity
+git -C "$token_remote_repo" remote add upstream "https://${fake_token}@example.invalid/org/repo.git"
+set +e
+token_remote_output="$(
+    bash "$SCANNER" --repo "$token_remote_repo" --identity
+)"
+token_remote_status=$?
+set -e
+[ "$token_remote_status" -eq 1 ]
+assert_contains "$token_remote_output" "remote-credentials"
+assert_contains "$token_remote_output" "remote.upstream.url"
+assert_not_contains "$token_remote_output" "123456789012345678901234567890"
+git -C "$token_remote_repo" remote remove upstream
+git -C "$token_remote_repo" remote set-url --push origin "https://${fake_token}@example.invalid/org/repo.git"
+set +e
+pushurl_output="$(
+    bash "$SCANNER" --repo "$token_remote_repo" --identity
+)"
+pushurl_status=$?
+set -e
+[ "$pushurl_status" -eq 1 ]
+assert_contains "$pushurl_output" "remote-credentials"
+assert_contains "$pushurl_output" "remote.origin.pushurl"
+assert_not_contains "$pushurl_output" "123456789012345678901234567890"
 
 rules_repo="$TMP_DIR/rules"
 mkdir "$rules_repo"
@@ -196,6 +246,9 @@ cat > "$safe_rules_repo/safe.txt" <<'EOF'
 ci_home = /home/runner
 github_email = bot@users.noreply.github.com
 example_email = someone@example.invalid
+scoped_pkg = https://localhost:3000/@scope/pkg
+json_pair = {"url":"https://example.com:8080","email":"bot@users.noreply.github.com"}
+query_email = https://example.com:8080?email=bot@users.noreply.github.com
 EOF
 git -C "$safe_rules_repo" add safe.txt
 git -C "$safe_rules_repo" commit -qm safe
@@ -204,6 +257,7 @@ safe_rules_output="$(
 )"
 assert_contains "$safe_rules_output" "0 high-risk finding(s)"
 assert_contains "$safe_rules_output" "0 warning(s)"
+assert_status 0 bash "$SCANNER" --repo "$safe_rules_repo" --history
 
 ignored_repo="$TMP_DIR/ignored"
 mkdir "$ignored_repo"
@@ -257,7 +311,9 @@ for secret_line in \
     "Api_Key: $fake_value" \
     "\"password\": \"$fake_value\"" \
     "'token': '$fake_value'" \
-    "$fake_pat"; do
+    "$fake_pat" \
+    "$fake_pgp_key_header" \
+    "$fake_ssh2_key_header"; do
     format_index=$((format_index + 1))
     format_repo="$TMP_DIR/format-$format_index"
     mkdir "$format_repo"
@@ -368,6 +424,42 @@ merge_output="$(bash "$SCANNER" --repo "$merge_repo" --history)"
 set -e
 assert_contains "$merge_output" "[github-token] $merge_commit:config.txt:2:"
 
+# A conflicting merge keeping a parent's line must not re-attribute it to the merge.
+merge_keep_repo="$TMP_DIR/merge-keep"
+mkdir "$merge_keep_repo"
+git -C "$merge_keep_repo" init -q
+printf 'line1\nline2\nline3\n' > "$merge_keep_repo/config.txt"
+git -C "$merge_keep_repo" add config.txt
+git -C "$merge_keep_repo" commit -qm base
+merge_keep_base="$(git -C "$merge_keep_repo" symbolic-ref --short HEAD)"
+git -C "$merge_keep_repo" checkout -qb side
+printf 'line1-side\nline2\nline3\n' > "$merge_keep_repo/config.txt"
+git -C "$merge_keep_repo" commit -qam side
+git -C "$merge_keep_repo" checkout -q "$merge_keep_base"
+printf 'line1-main\ntoken = %s\nline3\n' "$fake_value" > "$merge_keep_repo/config.txt"
+git -C "$merge_keep_repo" commit -qam main
+parent_commit="$(git -C "$merge_keep_repo" rev-parse HEAD | cut -c1-12)"
+git -C "$merge_keep_repo" merge -q side >/dev/null 2>&1 || true
+printf 'line1-resolved\ntoken = %s\nline3\n' "$fake_value" > "$merge_keep_repo/config.txt"
+git -C "$merge_keep_repo" commit -qam merge
+printf '%s:config.txt\n' "$parent_commit" > "$merge_keep_repo/.privacy-scanignore"
+assert_status 0 bash "$SCANNER" --repo "$merge_keep_repo" --history
+
+# Tracked symlinks must not read external files or fail on unreadable targets.
+symlink_repo="$TMP_DIR/symlink"
+mkdir "$symlink_repo"
+git -C "$symlink_repo" init -q
+printf 'token = %s\n' "$fake_token" > "$TMP_DIR/external-secret.txt"
+touch "$TMP_DIR/external-unreadable.txt"
+chmod 000 "$TMP_DIR/external-unreadable.txt"
+ln -s "$TMP_DIR/external-secret.txt" "$symlink_repo/secret-link.txt"
+ln -s "$TMP_DIR/external-unreadable.txt" "$symlink_repo/unreadable-link.txt"
+git -C "$symlink_repo" add secret-link.txt unreadable-link.txt
+git -C "$symlink_repo" commit -qm symlinks
+symlink_output="$(bash "$SCANNER" --repo "$symlink_repo" --files)"
+chmod 600 "$TMP_DIR/external-unreadable.txt"
+assert_contains "$symlink_output" "0 high-risk finding(s)"
+
 # The scanner and this test must not trip the history scan once committed.
 self_repo="$TMP_DIR/self"
 mkdir "$self_repo"
@@ -406,6 +498,7 @@ assert_status 2 bash "$SCANNER" --repo "$corrupt_repo" --history
 assert_status 0 bash "$SCANNER" --help
 assert_status 2 bash "$SCANNER" --unknown-option
 assert_status 2 bash "$SCANNER" --config
+assert_status 2 bash "$SCANNER" --repo "$clean_repo" --config "$TMP_DIR/does-not-exist" --files
 assert_status 2 bash "$SCANNER" --repo "$TMP_DIR/does-not-exist"
 
 agent_file="$REPO_DIR/.github/agents/privacy-leakage.agent.md"

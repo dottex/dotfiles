@@ -21,10 +21,10 @@ export LC_ALL=C
 HIGH_RULES=(private-key github-token cloud-access-key embedded-credentials credential-assignment)
 WARN_RULES=(private-network-address personal-email personal-path)
 declare -A RULE_RE=(
-    [private-key]='-----BEGIN([[:space:]][A-Z0-9_-]+)?[[:space:]]PRIVATE[[:space:]]KEY-----'
+    [private-key]='-----BEGIN([[:space:]][A-Z0-9_-]+)*[[:space:]]PRIVATE[[:space:]]KEY([[:space:]]BLOCK)?-----'
     [github-token]='gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}'
     [cloud-access-key]='(AKIA|ASIA)[A-Z0-9]{16}'
-    [embedded-credentials]='https?://[^[:space:]]+:[^[:space:]@]+@'
+    [embedded-credentials]='https?://[^[:space:]/@#?"'\'']+:[^[:space:]/@#?"'\'']+@'
     # Matched case-insensitively.
     [credential-assignment]='(password|passwd|secret|api[_-]?key|token)["'\'']?[[:space:]]*[:=][[:space:]]*["'\'']?[a-z0-9_./+=-]{12,}'
     [private-network-address]='(^|[^0-9.])(10\.[0-9]{1,3}|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}(\.?[^0-9.]|\.?$)'
@@ -171,6 +171,7 @@ scan_files() {
     local path rule files=()
     while IFS= read -r -d '' path; do
         is_ignored "$path" && continue
+        [ ! -L "$REPO_DIR/$path" ] || continue
         [ -f "$REPO_DIR/$path" ] || continue
         [ -r "$REPO_DIR/$path" ] || scanner_error "tracked file could not be read: $path"
         files+=("$REPO_DIR/$path")
@@ -204,7 +205,7 @@ extract_added_lines() {
             }
             in_hunk {
                 prefix = substr($0, 1, columns)
-                if (prefix ~ /\+/) {
+                if (prefix ~ /^\++$/) {
                     print substr($0, columns + 1) > added
                     print commit ":" path ":" number > locations
                 }
@@ -237,18 +238,22 @@ scan_history() {
 }
 
 check_identity() {
-    local email remote gh_identity gh_id gh_login canonical legacy
+    local email email_lower remote_key remote_url gh_identity gh_id gh_login canonical legacy
+    local remote_userinfo_re='https?://[^[:space:]/@#?]+@'
     email="$(git -C "$REPO_DIR" config --get user.email 2>/dev/null || true)"
+    email_lower="${email,,}"
     if [ -z "$email" ]; then
         log_finding WARN git-email "git config" "user.email is not configured"
-    elif [[ "$email" != *@users.noreply.github.com ]]; then
+    elif [[ "$email_lower" != *@users.noreply.github.com ]]; then
         log_finding WARN github-anonymous-email "git config user.email" "commit email is not a GitHub anonymous noreply address (value redacted)"
     fi
 
-    remote="$(git -C "$REPO_DIR" config --get remote.origin.url 2>/dev/null || true)"
-    if [[ "$remote" =~ ${RULE_RE[embedded-credentials]} ]]; then
-        log_finding HIGH remote-credentials "git remote" "origin URL contains embedded credentials (value redacted)"
-    fi
+    while IFS=' ' read -r remote_key remote_url; do
+        [ -n "$remote_key" ] || continue
+        if [[ "$remote_url" =~ $remote_userinfo_re ]]; then
+            log_finding HIGH remote-credentials "git config $remote_key" "remote URL contains embedded credentials (value redacted)"
+        fi
+    done < <(git -C "$REPO_DIR" config --get-regexp '^remote\..*\.(url|pushurl)$' 2>/dev/null || true)
 
     if command -v gh >/dev/null 2>&1; then
         gh_identity="$(gh api user --jq '.id, .login' 2>/dev/null || true)"
@@ -257,7 +262,7 @@ check_identity() {
         if [[ "$gh_id" =~ ^[0-9]+$ && "$gh_login" =~ ^[A-Za-z0-9-]+$ ]]; then
             canonical="${gh_id}+${gh_login}@users.noreply.github.com"
             legacy="${gh_login}@users.noreply.github.com"
-            if [ -n "$email" ] && [ "$email" != "$canonical" ] && [ "$email" != "$legacy" ]; then
+            if [ -n "$email" ] && [ "$email_lower" != "${canonical,,}" ] && [ "$email_lower" != "${legacy,,}" ]; then
                 log_finding WARN github-anonymous-email "git config user.email" "email does not match the authenticated GitHub account's anonymous address (value redacted)"
             fi
         else
@@ -300,6 +305,11 @@ if [ -n "$REPO_OVERRIDE" ]; then
     fi
 fi
 
+if [ "$CONFIG_EXPLICIT" = true ]; then
+    [ -f "$CONFIG_FILE" ] && [ -r "$CONFIG_FILE" ] ||
+        scanner_error "ignore file could not be read: $CONFIG_FILE"
+fi
+
 git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1 ||
     scanner_error "not a readable Git repository: $REPO_DIR"
 
@@ -316,6 +326,14 @@ case "$MODE" in
         ;;
 esac
 
-printf 'Privacy scan checked %d tracked file(s): %d high-risk finding(s), %d warning(s).\n' \
-    "$CHECKED_FILES" "$HIGH_FINDINGS" "$WARNINGS"
+case "$MODE" in
+    files|all)
+        printf 'Privacy scan checked %d tracked file(s): %d high-risk finding(s), %d warning(s).\n' \
+            "$CHECKED_FILES" "$HIGH_FINDINGS" "$WARNINGS"
+        ;;
+    *)
+        printf 'Privacy scan (%s): %d high-risk finding(s), %d warning(s).\n' \
+            "$MODE" "$HIGH_FINDINGS" "$WARNINGS"
+        ;;
+esac
 [ "$HIGH_FINDINGS" -eq 0 ]
