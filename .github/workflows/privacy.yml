@@ -1,0 +1,23 @@
+name: Privacy Leakage Check
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  privacy:
+    name: Scan repository privacy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run privacy leakage scanner
+        run: ./privacy-check.sh --all

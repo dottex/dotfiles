@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+SCANNER="$REPO_DIR/privacy-check.sh"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+# Commits below must not depend on the host having a Git identity.
+export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.invalid
+
+# Assemble fake secrets at runtime: --history scans this file's own commits,
+# so no literal here may match a scanner rule.
+fake_token="ghp_""123456789012345678901234567890"
+fake_pat="github_pat_""11ABCDEFG0abcdefghijklmnop"
+fake_key_header="-----BEGIN RSA ""PRIVATE KEY-----"
+fake_cloud_id="AKIA""ABCDEFGHIJKLMNOP"
+fake_value="abcdefghijklmnop"
+fake_userinfo="user:password"
+fake_url="https://${fake_userinfo}@example.invalid/repo.git"
+
+assert_contains() {
+    local haystack="$1" needle="$2"
+    printf '%s' "$haystack" | grep -Fq "$needle"
+}
+
+assert_not_contains() {
+    local haystack="$1" needle="$2"
+    ! printf '%s' "$haystack" | grep -Fq "$needle"
+}
+
+assert_status() {
+    local expected="$1"
+    shift
+    set +e
+    "$@" >/dev/null 2>&1
+    local actual=$?
+    set -e
+    [ "$actual" -eq "$expected" ]
+}
+
+clean_repo="$TMP_DIR/clean"
+mkdir "$clean_repo"
+git -C "$clean_repo" init -q
+git -C "$clean_repo" config user.name Test
+git -C "$clean_repo" config user.email "12345+test@example.invalid"
+printf 'safe configuration\n' > "$clean_repo/config.txt"
+git -C "$clean_repo" add config.txt
+git -C "$clean_repo" commit -qm initial
+
+clean_output="$(
+    bash "$SCANNER" --repo "$clean_repo" --files
+)"
+assert_contains "$clean_output" "0 high-risk finding(s)"
+
+leaky_repo="$TMP_DIR/leaky"
+mkdir "$leaky_repo"
+git -C "$leaky_repo" init -q
+git -C "$leaky_repo" config user.name Test
+git -C "$leaky_repo" config user.email "test@example.invalid"
+printf 'token = %s\n' "$fake_token" > "$leaky_repo/config.txt"
+git -C "$leaky_repo" add config.txt
+git -C "$leaky_repo" commit -qm leak
+
+set +e
+leak_output="$(
+    bash "$SCANNER" --repo "$leaky_repo" --files
+)"
+leak_status=$?
+set -e
+[ "$leak_status" -eq 1 ]
+assert_contains "$leak_output" "github-token"
+assert_contains "$leak_output" "value redacted"
+assert_not_contains "$leak_output" "123456789012345678901234567890"
+
+set +e
+history_output="$(
+    bash "$SCANNER" --repo "$leaky_repo" --history
+)"
+history_status=$?
+set -e
+[ "$history_status" -eq 1 ]
+assert_contains "$history_output" "history-leak"
+assert_not_contains "$history_output" "123456789012345678901234567890"
+
+identity_repo="$TMP_DIR/identity"
+mkdir "$identity_repo"
+git -C "$identity_repo" init -q
+git -C "$identity_repo" config user.name Test
+git -C "$identity_repo" config user.email "real@example.invalid"
+printf 'safe\n' > "$identity_repo/config.txt"
+git -C "$identity_repo" add config.txt
+git -C "$identity_repo" commit -qm initial
+set +e
+identity_output="$(
+    PATH="/usr/bin:/bin" bash "$SCANNER" --repo "$identity_repo" --identity
+)"
+identity_status=$?
+set -e
+[ "$identity_status" -eq 0 ]
+assert_contains "$identity_output" "github-anonymous-email"
+assert_contains "$identity_output" "github-auth-unverified"
+
+gh_bin="$TMP_DIR/gh-bin"
+mkdir "$gh_bin"
+cat > "$gh_bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '42\ntestuser\n'
+EOF
+chmod +x "$gh_bin/gh"
+authenticated_output="$(
+    PATH="$gh_bin:/usr/bin:/bin" bash "$SCANNER" --repo "$identity_repo" --identity
+)"
+assert_contains "$authenticated_output" "github-anonymous-email"
+assert_contains "$authenticated_output" "authenticated GitHub account"
+
+git -C "$identity_repo" config user.email "42+testuser@users.noreply.github.com"
+canonical_output="$(
+    PATH="$gh_bin:/usr/bin:/bin" bash "$SCANNER" --repo "$identity_repo" --identity
+)"
+assert_not_contains "$canonical_output" "github-anonymous-email"
+
+git -C "$identity_repo" config user.email "testuser@users.noreply.github.com"
+legacy_output="$(
+    PATH="$gh_bin:/usr/bin:/bin" bash "$SCANNER" --repo "$identity_repo" --identity
+)"
+assert_not_contains "$legacy_output" "github-anonymous-email"
+
+cat > "$gh_bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf 'not-an-id\nnot a login\n'
+EOF
+malformed_auth_output="$(
+    PATH="$gh_bin:/usr/bin:/bin" bash "$SCANNER" --repo "$identity_repo" --identity
+)"
+assert_contains "$malformed_auth_output" "github-auth-unverified"
+
+no_email_repo="$TMP_DIR/no-email"
+mkdir "$no_email_repo"
+git -C "$no_email_repo" init -q
+git -C "$no_email_repo" config user.email ""
+no_email_output="$(
+    PATH="$gh_bin:/usr/bin:/bin" bash "$SCANNER" --repo "$no_email_repo" --identity
+)"
+assert_contains "$no_email_output" "git-email"
+
+remote_repo="$TMP_DIR/remote"
+mkdir "$remote_repo"
+git -C "$remote_repo" init -q
+git -C "$remote_repo" remote add origin "$fake_url"
+set +e
+remote_output="$(
+    bash "$SCANNER" --repo "$remote_repo" --identity
+)"
+remote_status=$?
+set -e
+[ "$remote_status" -eq 1 ]
+assert_contains "$remote_output" "remote-credentials"
+assert_not_contains "$remote_output" "password"
+
+rules_repo="$TMP_DIR/rules"
+mkdir "$rules_repo"
+git -C "$rules_repo" init -q
+cat > "$rules_repo/findings.txt" <<EOF
+private_key = $fake_key_header
+cloud_key = $fake_cloud_id
+secret = $fake_value
+remote = $fake_url
+email = alice@private.invalid
+network = 10.20.30.40
+path = /home/alice
+EOF
+git -C "$rules_repo" add findings.txt
+git -C "$rules_repo" commit -qm findings
+set +e
+rules_output="$(
+    bash "$SCANNER" --repo "$rules_repo" --files
+)"
+rules_status=$?
+set -e
+[ "$rules_status" -eq 1 ]
+for rule in private-key cloud-access-key credential-assignment embedded-credentials personal-email private-network-address personal-path; do
+    assert_contains "$rules_output" "$rule"
+done
+assert_not_contains "$rules_output" "ABCDEFGHIJKLMNOP"
+assert_not_contains "$rules_output" "abcdefghijklmnop"
+assert_not_contains "$rules_output" "alice@private.invalid"
+
+safe_rules_repo="$TMP_DIR/safe-rules"
+mkdir "$safe_rules_repo"
+git -C "$safe_rules_repo" init -q
+cat > "$safe_rules_repo/safe.txt" <<'EOF'
+ci_home = /home/runner
+github_email = bot@users.noreply.github.com
+example_email = someone@example.invalid
+EOF
+git -C "$safe_rules_repo" add safe.txt
+git -C "$safe_rules_repo" commit -qm safe
+safe_rules_output="$(
+    bash "$SCANNER" --repo "$safe_rules_repo" --files
+)"
+assert_contains "$safe_rules_output" "0 high-risk finding(s)"
+assert_contains "$safe_rules_output" "0 warning(s)"
+
+ignored_repo="$TMP_DIR/ignored"
+mkdir "$ignored_repo"
+git -C "$ignored_repo" init -q
+cat > "$ignored_repo/.privacy-scanignore" <<'EOF'
+fixture.txt
+EOF
+printf 'token = %s\n' "$fake_token" > "$ignored_repo/fixture.txt"
+git -C "$ignored_repo" add .privacy-scanignore fixture.txt
+git -C "$ignored_repo" commit -qm ignored
+ignored_output="$(
+    bash "$SCANNER" --repo "$ignored_repo" --files
+)"
+assert_contains "$ignored_output" "0 high-risk finding(s)"
+
+custom_ignore="$TMP_DIR/custom-ignore"
+printf 'fixture.txt\ncustom.txt\n' > "$custom_ignore"
+printf 'token = %s\n' "$fake_token" > "$ignored_repo/custom.txt"
+git -C "$ignored_repo" add custom.txt
+git -C "$ignored_repo" commit -qm custom
+custom_ignored_output="$(
+    bash "$SCANNER" --repo "$ignored_repo" --config "$custom_ignore" --files
+)"
+assert_contains "$custom_ignored_output" "0 high-risk finding(s)"
+
+untracked_repo="$TMP_DIR/untracked"
+mkdir "$untracked_repo"
+git -C "$untracked_repo" init -q
+printf 'safe\n' > "$untracked_repo/tracked.txt"
+printf 'token = %s\n' "$fake_token" > "$untracked_repo/untracked.txt"
+git -C "$untracked_repo" add tracked.txt
+git -C "$untracked_repo" commit -qm tracked
+untracked_output="$(
+    bash "$SCANNER" --repo "$untracked_repo" --files
+)"
+assert_contains "$untracked_output" "0 high-risk finding(s)"
+
+empty_repo="$TMP_DIR/empty"
+mkdir "$empty_repo"
+git -C "$empty_repo" init -q
+empty_history_output="$(
+    bash "$SCANNER" --repo "$empty_repo" --history
+)"
+assert_contains "$empty_history_output" "history-unavailable"
+assert_contains "$empty_history_output" "0 high-risk finding(s)"
+
+# Each secret format must be caught on its own by both scans.
+format_index=0
+for secret_line in \
+    "PASSWORD=$fake_value" \
+    "Api_Key: $fake_value" \
+    "\"password\": \"$fake_value\"" \
+    "'token': '$fake_value'" \
+    "$fake_pat"; do
+    format_index=$((format_index + 1))
+    format_repo="$TMP_DIR/format-$format_index"
+    mkdir "$format_repo"
+    git -C "$format_repo" init -q
+    printf '%s\n' "$secret_line" > "$format_repo/config.txt"
+    git -C "$format_repo" add config.txt
+    git -C "$format_repo" commit -qm format
+    assert_status 1 bash "$SCANNER" --repo "$format_repo" --files
+    assert_status 1 bash "$SCANNER" --repo "$format_repo" --history
+done
+
+# The scanner and this test must not trip the history scan once committed.
+self_repo="$TMP_DIR/self"
+mkdir "$self_repo"
+git -C "$self_repo" init -q
+cp "$SCANNER" "${BASH_SOURCE[0]}" "$self_repo/"
+git -C "$self_repo" add .
+git -C "$self_repo" commit -qm self
+assert_status 0 bash "$SCANNER" --repo "$self_repo" --history
+
+# pre-commit runs the script from its own clone with the consumer repo as cwd.
+hook_repo="$TMP_DIR/hook"
+mkdir "$hook_repo"
+git -C "$hook_repo" init -q
+cp "$SCANNER" "$hook_repo/privacy-check.sh"
+hook_args="$(sed -n 's/^ *args: \[\(.*\)\]$/\1/p' "$REPO_DIR/.pre-commit-hooks.yaml")"
+IFS=', ' read -r -a hook_argv <<< "$hook_args"
+run_hook() (
+    cd "$1"
+    bash "$hook_repo/privacy-check.sh" "${hook_argv[@]}"
+)
+assert_status 1 run_hook "$leaky_repo"
+assert_status 0 run_hook "$clean_repo"
+
+# Scanner errors must never look like a clean result.
+mkdir "$TMP_DIR/not-git"
+for mode in --files --history --identity --all; do
+    assert_status 2 bash "$SCANNER" --repo "$TMP_DIR/not-git" "$mode"
+done
+corrupt_repo="$TMP_DIR/corrupt"
+cp -R "$clean_repo" "$corrupt_repo"
+printf 'broken' > "$corrupt_repo/.git/index"
+assert_status 2 bash "$SCANNER" --repo "$corrupt_repo" --files
+rm -rf "$corrupt_repo/.git/objects"/??
+assert_status 2 bash "$SCANNER" --repo "$corrupt_repo" --history
+
+assert_status 0 bash "$SCANNER" --help
+assert_status 2 bash "$SCANNER" --unknown-option
+assert_status 2 bash "$SCANNER" --config
+assert_status 2 bash "$SCANNER" --repo "$TMP_DIR/does-not-exist"
+
+agent_file="$REPO_DIR/.github/agents/privacy-leakage.agent.md"
+workflow_file="$REPO_DIR/.github/workflows/privacy.yml"
+precommit_file="$REPO_DIR/.pre-commit-hooks.yaml"
+for required_file in "$agent_file" "$workflow_file" "$precommit_file"; do
+    [ -f "$required_file" ]
+done
+for required_text in \
+    "privacy-check.sh --all" \
+    "Never reproduce matched values" \
+    "users.noreply.github.com"; do
+    grep -Fq "$required_text" "$agent_file"
+done
+grep -Fq "privacy-check.sh --all" "$workflow_file"
+grep -Fq "permissions:" "$workflow_file"
+grep -Fq "privacy-check.sh" "$precommit_file"
+
+printf 'privacy scanner tests passed\n'
