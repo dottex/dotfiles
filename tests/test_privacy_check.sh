@@ -83,7 +83,7 @@ history_output="$(
 history_status=$?
 set -e
 [ "$history_status" -eq 1 ]
-assert_contains "$history_output" "history-leak"
+assert_contains "$history_output" "[github-token]"
 assert_not_contains "$history_output" "123456789012345678901234567890"
 
 identity_repo="$TMP_DIR/identity"
@@ -268,6 +268,105 @@ for secret_line in \
     assert_status 1 bash "$SCANNER" --repo "$format_repo" --files
     assert_status 1 bash "$SCANNER" --repo "$format_repo" --history
 done
+
+# Exemptions apply to each match, and one finding must not hide another.
+lines_repo="$TMP_DIR/lines"
+mkdir "$lines_repo"
+git -C "$lines_repo" init -q
+cat > "$lines_repo/lines.txt" <<EOF
+alice@private.invalid and bot@users.noreply.github.com
+bot@users.noreply.github.com and alice@private.invalid
+Author: Alice <alice@private.invalid>
+/home/runner and /home/alice
+10.20.30.40 alice@private.invalid /home/alice
+version 10.1.2 and build 10.1.2.3.4
+bot@users.noreply.github.com <noreply@private.invalid> "/home/runner" /home/\$USER
+connect to 192.168.1.10.
+/home/runner2
+token = $fake_token
+EOF
+git -C "$lines_repo" add lines.txt
+git -C "$lines_repo" commit -qm lines
+set +e
+lines_output="$(bash "$SCANNER" --repo "$lines_repo" --files)"
+set -e
+lines_actual="$(printf '%s\n' "$lines_output" | sed -n 's/^[A-Z]* \[\(.*\)\] lines.txt:\([0-9]*\): .*/\2 \1/p' | sort -n)"
+lines_expected="1 personal-email
+2 personal-email
+3 personal-email
+4 personal-path
+5 personal-email
+5 personal-path
+5 private-network-address
+8 private-network-address
+9 personal-path
+10 github-token"
+[ "$lines_actual" = "$lines_expected" ]
+
+# The inline marker suppresses only its own line, in both scans.
+marker_repo="$TMP_DIR/marker"
+mkdir "$marker_repo"
+git -C "$marker_repo" init -q
+printf 'token = %s # privacy-check: allow\n' "$fake_value" > "$marker_repo/config.txt"
+git -C "$marker_repo" add config.txt
+git -C "$marker_repo" commit -qm marker
+assert_status 0 bash "$SCANNER" --repo "$marker_repo" --files
+assert_status 0 bash "$SCANNER" --repo "$marker_repo" --history
+printf 'token = %s\n' "$fake_value" >> "$marker_repo/config.txt"
+assert_status 1 bash "$SCANNER" --repo "$marker_repo" --files
+
+# History findings name commit, path and line, even after the secret is removed.
+history_repo="$TMP_DIR/history"
+mkdir "$history_repo"
+git -C "$history_repo" init -q
+# User settings must not change the parsed patch format.
+git -C "$history_repo" config color.ui always
+git -C "$history_repo" config diff.noprefix true
+git -C "$history_repo" config log.showRoot false
+printf 'one\ntwo\ntoken = %s\n' "$fake_token" > "$history_repo/a file.txt"
+printf '*.txt -diff\n' > "$history_repo/.gitattributes"
+git -C "$history_repo" add .
+git -C "$history_repo" commit -qm leak
+leak_commit="$(git -C "$history_repo" rev-parse HEAD | cut -c1-12)"
+git -C "$history_repo" rm -q "a file.txt"
+git -C "$history_repo" commit -qm remove
+set +e
+located_output="$(bash "$SCANNER" --repo "$history_repo" --history)"
+located_status=$?
+set -e
+[ "$located_status" -eq 1 ]
+assert_contains "$located_output" "[github-token] $leak_commit:a file.txt:3:"
+assert_contains "$located_output" "1 high-risk finding(s)"
+assert_not_contains "$located_output" "$fake_token"
+for pattern in "a file.txt" "$leak_commit:a file.txt"; do
+    printf '%s\n' "$pattern" > "$TMP_DIR/history-ignore"
+    assert_status 0 bash "$SCANNER" --repo "$history_repo" --config "$TMP_DIR/history-ignore" --history
+done
+printf '000000000000:a file.txt\n' > "$TMP_DIR/history-ignore"
+assert_status 1 bash "$SCANNER" --repo "$history_repo" --config "$TMP_DIR/history-ignore" --history
+
+# A secret introduced only while resolving a merge is still found.
+merge_repo="$TMP_DIR/merge"
+mkdir "$merge_repo"
+git -C "$merge_repo" init -q
+printf 'base\n' > "$merge_repo/config.txt"
+git -C "$merge_repo" add config.txt
+git -C "$merge_repo" commit -qm base
+merge_base="$(git -C "$merge_repo" symbolic-ref --short HEAD)"
+git -C "$merge_repo" checkout -qb side
+printf 'side\n' > "$merge_repo/config.txt"
+git -C "$merge_repo" commit -qam side
+git -C "$merge_repo" checkout -q "$merge_base"
+printf 'main\n' > "$merge_repo/config.txt"
+git -C "$merge_repo" commit -qam main
+git -C "$merge_repo" merge -q side >/dev/null 2>&1 || true
+printf 'merged\ntoken = %s\n' "$fake_token" > "$merge_repo/config.txt"
+git -C "$merge_repo" commit -qam merge
+merge_commit="$(git -C "$merge_repo" rev-parse HEAD | cut -c1-12)"
+set +e
+merge_output="$(bash "$SCANNER" --repo "$merge_repo" --history)"
+set -e
+assert_contains "$merge_output" "[github-token] $merge_commit:config.txt:2:"
 
 # The scanner and this test must not trip the history scan once committed.
 self_repo="$TMP_DIR/self"

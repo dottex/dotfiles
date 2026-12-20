@@ -25,10 +25,14 @@ bash tests/test_bash_aliases.sh
 # Isolated versioning and release helper checks
 bash tests/test_versioning.sh
 
+# Isolated privacy scanner checks
+bash tests/test_privacy_check.sh
+
 # Single shell syntax check
 bash -n install.sh
 bash -n doctor.sh
 bash -n release.sh
+bash -n privacy-check.sh
 bash -n tests/run_tests.sh
 bash -n tests/test_helpers.sh
 bash -n tests/test_doctor.sh
@@ -36,6 +40,7 @@ bash -n tests/test_install_devtodo.sh
 bash -n tests/test_installer.sh
 bash -n tests/test_bash_aliases.sh
 bash -n tests/test_versioning.sh
+bash -n tests/test_privacy_check.sh
 bash -n .bash_aliases
 
 # Status-report smoke checks
@@ -62,6 +67,7 @@ CI runs `install.sh` and `tests/run_tests.sh` on `ubuntu-latest` and `ubuntu-22.
 - `.vimrc` defines general Vim behavior, native plugin expectations, fzf mappings, and Vimwiki Markdown storage under `~/wiki`.
 - `.tmux.conf` defines a dependency-free tmux presentation and terminal behavior.
 - `doctor.sh` reports platform, repo/installed version status, tools, dotfile sync, PATH, Vim plugin, and overall environment health in full, summary, or JSON modes.
+- `privacy-check.sh` scans tracked files, Git history, and Git/GitHub identity for credentials and personal data without printing matched values. `.github/workflows/privacy.yml` runs it on pushes and PRs, and `.pre-commit-hooks.yaml` exposes it to other repositories. It scans committed history, so tests must assemble fake secrets at runtime.
 - `tests/test_helpers.sh` provides assertion helpers for `tests/run_tests.sh`; the suite validates syntax, repository integrity, installed tools/configuration, status output, and installer rerun speed.
 
 The repository's source dotfiles and the copies in `$HOME` are both important. Installer behavior is considered correct when rerunning it is a no-op or near-no-op and does not overwrite locally identical configuration unnecessarily.

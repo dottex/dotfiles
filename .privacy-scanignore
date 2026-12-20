@@ -1,2 +1,4 @@
 # One shell-style path pattern per line. Keep exclusions narrow and documented.
 # tests/fixtures/example-private-file
+# To accept a reviewed history finding, use the reported COMMIT:PATH:
+# 0123456789ab:docs/example.md

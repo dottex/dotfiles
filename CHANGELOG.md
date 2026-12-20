@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Redacted privacy leakage scanner (`privacy-check.sh`) for tracked files, Git history, and Git/GitHub identity, with a GitHub Actions workflow, pre-commit hook, custom review agent, and isolated tests.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added

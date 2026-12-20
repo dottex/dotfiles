@@ -13,13 +13,38 @@ HIGH_FINDINGS=0
 WARNINGS=0
 CHECKED_FILES=0
 
-# High-risk rules, shared by the file and history scans.
-PRIVATE_KEY_RE='-----BEGIN([[:space:]][A-Z0-9_-]+)?[[:space:]]PRIVATE[[:space:]]KEY-----'
-GITHUB_TOKEN_RE='gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}'
-CLOUD_KEY_RE='(AKIA|ASIA)[A-Z0-9]{16}'
-URL_CREDENTIALS_RE='https?://[^[:space:]]+:[^[:space:]@]+@'
-# Matched case-insensitively: file scans lowercase the line, history uses grep -i.
-CREDENTIAL_RE='(password|passwd|secret|api[_-]?key|token)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?[a-z0-9_./+=-]{12,}'
+# Match bytes, so invalid UTF-8 cannot hide a value from a rule.
+export LC_ALL=C
+
+# Rules shared by every scan. History is checked against HIGH_RULES only.
+# credential-assignment is generic, so it runs last and yields to specific rules.
+HIGH_RULES=(private-key github-token cloud-access-key embedded-credentials credential-assignment)
+WARN_RULES=(private-network-address personal-email personal-path)
+declare -A RULE_RE=(
+    [private-key]='-----BEGIN([[:space:]][A-Z0-9_-]+)?[[:space:]]PRIVATE[[:space:]]KEY-----'
+    [github-token]='gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}'
+    [cloud-access-key]='(AKIA|ASIA)[A-Z0-9]{16}'
+    [embedded-credentials]='https?://[^[:space:]]+:[^[:space:]@]+@'
+    # Matched case-insensitively.
+    [credential-assignment]='(password|passwd|secret|api[_-]?key|token)["'\'']?[[:space:]]*[:=][[:space:]]*["'\'']?[a-z0-9_./+=-]{12,}'
+    [private-network-address]='(^|[^0-9.])(10\.[0-9]{1,3}|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}(\.?[^0-9.]|\.?$)'
+    [personal-email]='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+    [personal-path]='(^|[[:space:]="'\''`:])/(home|Users)/[^][:space:]/"'\''`<>$:;,(){}|*]+'
+)
+declare -A RULE_MESSAGE=(
+    [private-key]="private key material detected"
+    [github-token]="GitHub token-like value detected"
+    [cloud-access-key]="cloud access key detected"
+    [embedded-credentials]="URL contains embedded credentials"
+    [credential-assignment]="credential-like assignment detected"
+    [private-network-address]="private network address detected"
+    [personal-email]="email address detected"
+    [personal-path]="user-specific filesystem path detected"
+)
+ALLOW_MARKER="privacy-check: allow"
+declare -A HIGH_LOCATIONS=()
+WORK_DIR=""
+trap '[ -z "$WORK_DIR" ] || rm -rf "$WORK_DIR"' EXIT
 
 scanner_error() {
     printf 'ERROR: %s\n' "$1" >&2
@@ -40,6 +65,10 @@ Options:
   --repo DIR    Scan a different repository directory (for tests and wrappers)
   --config FILE Use an alternate ignore file
   -h, --help    Show this help
+
+Suppressing reviewed false positives:
+  Add "privacy-check: allow" to the line, or a path pattern to the ignore file.
+  For committed history, the ignore file also accepts COMMIT:PATH as reported.
 
 Exit status:
   0  No high-risk findings (warnings may still be reported)
@@ -74,72 +103,137 @@ is_ignored() {
     return 1
 }
 
-scan_line() {
-    local path="$1" line_number="$2" line="$3"
-    local email_re='(^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}([^A-Za-z0-9._%+-]|$)'
-    local path_re='(^|[[:space:]="'"'"'`])(/home/[^[:space:]/]+|/Users/[^[:space:]/]+)'
-    if [[ "$line" =~ $PRIVATE_KEY_RE ]]; then
-        log_finding HIGH private-key "$path:$line_number" "private key material detected (value redacted)"
-    elif [[ "$line" =~ $GITHUB_TOKEN_RE ]]; then
-        log_finding HIGH github-token "$path:$line_number" "GitHub token-like value detected (value redacted)"
-    elif [[ "$line" =~ $CLOUD_KEY_RE ]]; then
-        log_finding HIGH cloud-access-key "$path:$line_number" "cloud access key detected (value redacted)"
-    elif [[ "${line,,}" =~ $CREDENTIAL_RE ]]; then
-        log_finding HIGH credential-assignment "$path:$line_number" "credential-like assignment detected (value redacted)"
-    elif [[ "$line" =~ $URL_CREDENTIALS_RE ]]; then
-        log_finding HIGH embedded-credentials "$path:$line_number" "URL contains embedded credentials (value redacted)"
-    elif [[ "$line" =~ (^|[^0-9])((10|192\.168|172\.(1[6-9]|2[0-9]|3[0-1]))\.[0-9]{1,3}\.[0-9]{1,3})([^0-9]|$) ]]; then
-        log_finding WARN private-network-address "$path:$line_number" "private network address detected (value redacted)"
-    elif [[ "$line" =~ $email_re ]]; then
-        if [[ "$line" != *"@users.noreply.github.com"* && "$line" != *"@example."* && "$line" != *"<"*">"* ]]; then
-            log_finding WARN personal-email "$path:$line_number" "email address detected (value redacted)"
-        fi
-    elif [[ "$line" =~ $path_re ]]; then
-        if [[ "$line" != *"/home/runner"* && "$line" != *"/home/ubuntu"* && "$line" != *"/home/vscode"* && "$line" != *"/home/codespace"* ]]; then
-            log_finding WARN personal-path "$path:$line_number" "user-specific filesystem path detected (value redacted)"
-        fi
+# True when at least one match of the rule on this line is not exempt.
+has_reportable_match() {
+    local rule="$1" rest="$2" match
+    case "$rule" in
+        personal-email|personal-path) ;;
+        *) return 0 ;;
+    esac
+    while [[ "$rest" =~ ${RULE_RE[$rule]} ]]; do
+        match="${BASH_REMATCH[0]}"
+        rest="${rest#*"$match"}"
+        case "$rule" in
+            personal-email)
+                case "${match,,}" in
+                    *@users.noreply.github.com|*@example.*|noreply@*|no-reply@*) ;;
+                    *) return 0 ;;
+                esac
+                ;;
+            personal-path)
+                match="${match##*/}"
+                case "${match%.}" in
+                    runner|ubuntu|vscode|codespace) ;;
+                    *) return 0 ;;
+                esac
+                ;;
+        esac
+    done
+    return 1
+}
+
+report_match() {
+    local severity="$1" rule="$2" location="$3" line="$4"
+    [[ "$line" != *"$ALLOW_MARKER"* ]] || return 0
+    has_reportable_match "$rule" "$line" || return 0
+    if [ "$severity" = HIGH ]; then
+        [ "$rule" != credential-assignment ] || [ -z "${HIGH_LOCATIONS[$location]:-}" ] || return 0
+        HIGH_LOCATIONS[$location]=1
     fi
+    log_finding "$severity" "$rule" "$location" "${RULE_MESSAGE[$rule]} (value redacted)"
+}
+
+# Write a rule's matches to $WORK_DIR/matches; extra arguments go to grep.
+# Returns 1 when nothing matches.
+find_matches() {
+    local rule="$1" status
+    shift
+    [ "$rule" != credential-assignment ] || set -- -i "$@"
+    grep -E -a -n -e "${RULE_RE[$rule]}" "$@" > "$WORK_DIR/matches"
+    status=$?
+    [ "$status" -le 1 ] || scanner_error "content could not be searched"
+    return "$status"
+}
+
+scan_file_rule() {
+    local severity="$1" rule="$2" start path match
+    shift 2
+    # Batches keep the argument list within system limits.
+    for ((start = 1; start <= $#; start += 200)); do
+        find_matches "$rule" -H --null -- "${@:start:200}" || continue
+        while IFS= read -r -d '' path && IFS= read -r match; do
+            report_match "$severity" "$rule" "${path#"$REPO_DIR/"}:${match%%:*}" "${match#*:}"
+        done < "$WORK_DIR/matches"
+    done
 }
 
 scan_files() {
-    local path line line_number
+    local path rule files=()
     while IFS= read -r -d '' path; do
         is_ignored "$path" && continue
         [ -f "$REPO_DIR/$path" ] || continue
         [ -r "$REPO_DIR/$path" ] || scanner_error "tracked file could not be read: $path"
-        CHECKED_FILES=$((CHECKED_FILES + 1))
-        line_number=0
-        while IFS= read -r line || [ -n "$line" ]; do
-            line_number=$((line_number + 1))
-            scan_line "$path" "$line_number" "$line"
-        done < "$REPO_DIR/$path"
+        files+=("$REPO_DIR/$path")
     done < <(git -C "$REPO_DIR" ls-files -z)
     wait "$!" || scanner_error "tracked files could not be listed"
+    CHECKED_FILES=${#files[@]}
+    [ "$CHECKED_FILES" -gt 0 ] || return 0
+    for rule in "${HIGH_RULES[@]}"; do scan_file_rule HIGH "$rule" "${files[@]}"; done
+    for rule in "${WARN_RULES[@]}"; do scan_file_rule WARN "$rule" "${files[@]}"; done
+}
+
+# Split patches into added lines ("added") and their commit:path:line ("locations").
+extract_added_lines() {
+    git -C "$REPO_DIR" -c core.quotePath=false -c log.showRoot=true log --all \
+        --format='commit %H' --no-show-signature --no-color --no-ext-diff --no-textconv \
+        --no-renames --text -c -p -U0 --src-prefix=a/ --dst-prefix=b/ 2>/dev/null |
+        tr -d '\000' |
+        awk -v added="$WORK_DIR/added" -v locations="$WORK_DIR/locations" '
+            /^commit / { commit = substr($2, 1, 12); in_hunk = 0; next }
+            /^diff / { in_hunk = 0; next }
+            /^@@/ {
+                # Merge hunks have one @ and one prefix column per parent.
+                match($0, /^@+/); columns = RLENGTH - 1
+                match($0, /\+[0-9]+/); number = substr($0, RSTART + 1, RLENGTH - 1) + 0
+                in_hunk = 1; next
+            }
+            !in_hunk && /^\+\+\+ / {
+                path = substr($0, 5); sub(/\t$/, "", path)
+                if (path ~ /^"/) path = substr(path, 2, length(path) - 2)
+                path = substr(path, 3); next
+            }
+            in_hunk {
+                prefix = substr($0, 1, columns)
+                if (prefix ~ /\+/) {
+                    print substr($0, columns + 1) > added
+                    print commit ":" path ":" number > locations
+                }
+                if (prefix !~ /[-\\]/) number++
+            }
+        '
 }
 
 scan_history() {
-    local history_file status
+    local rule match location source
     if ! git -C "$REPO_DIR" rev-parse --verify HEAD >/dev/null 2>&1; then
         log_finding WARN history-unavailable "repository" "Git history is unavailable"
         return
     fi
-    history_file="$(mktemp)" || scanner_error "temporary file could not be created"
-    if ! git -C "$REPO_DIR" log --all --format='' --patch --binary >"$history_file" 2>/dev/null; then
-        rm -f "$history_file"
-        scanner_error "Git history could not be read"
-    fi
-    grep -E -q -e "$PRIVATE_KEY_RE" -e "$GITHUB_TOKEN_RE" -e "$CLOUD_KEY_RE" -e "$URL_CREDENTIALS_RE" "$history_file"
-    status=$?
-    if [ "$status" -eq 1 ]; then
-        grep -E -i -q -e "$CREDENTIAL_RE" "$history_file"
-        status=$?
-    fi
-    rm -f "$history_file"
-    case "$status" in
-        0) log_finding HIGH history-leak "Git history" "credential-like content exists in committed history (values redacted)" ;;
-        1) ;;
-        *) scanner_error "Git history could not be scanned" ;;
-    esac
+    : > "$WORK_DIR/added"
+    : > "$WORK_DIR/locations"
+    extract_added_lines || scanner_error "Git history could not be read"
+    for rule in "${HIGH_RULES[@]}"; do
+        find_matches "$rule" "$WORK_DIR/added" || continue
+        awk -F: 'NR == FNR { wanted[$1]; next } FNR in wanted' \
+            "$WORK_DIR/matches" "$WORK_DIR/locations" > "$WORK_DIR/match-locations" ||
+            scanner_error "Git history could not be scanned"
+        while IFS= read -r match <&3 && IFS= read -r location <&4; do
+            source="${location%:*}"
+            is_ignored "${source#*:}" && continue
+            is_ignored "$source" && continue
+            report_match HIGH "$rule" "$location" "${match#*:}"
+        done 3< "$WORK_DIR/matches" 4< "$WORK_DIR/match-locations"
+    done
 }
 
 check_identity() {
@@ -152,7 +246,7 @@ check_identity() {
     fi
 
     remote="$(git -C "$REPO_DIR" config --get remote.origin.url 2>/dev/null || true)"
-    if [[ "$remote" =~ $URL_CREDENTIALS_RE ]]; then
+    if [[ "$remote" =~ ${RULE_RE[embedded-credentials]} ]]; then
         log_finding HIGH remote-credentials "git remote" "origin URL contains embedded credentials (value redacted)"
     fi
 
@@ -208,6 +302,8 @@ fi
 
 git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1 ||
     scanner_error "not a readable Git repository: $REPO_DIR"
+
+WORK_DIR="$(mktemp -d)" || scanner_error "temporary directory could not be created"
 
 case "$MODE" in
     files) scan_files ;;

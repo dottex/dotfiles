@@ -153,10 +153,13 @@ Run the redacted privacy scanner before publishing changes:
 ```bash
 ./privacy-check.sh --all
 ./privacy-check.sh --files
+./privacy-check.sh --history
 ./privacy-check.sh --identity
 ```
 
 The scanner checks tracked files, committed history, GitHub workflow/configuration files, Git remotes, and local Git/GitHub identity settings. High-risk credentials fail the check; lower-confidence personal-data and identity findings warn without printing matched values. When `gh` is authenticated, it derives the account's anonymous `users.noreply.github.com` address and warns if `git config user.email` does not match it. GitHub Actions runs the same check for pushes and pull requests, and the custom `.github/agents/privacy-leakage.agent.md` provides the review instructions for an agent or pre-commit integration.
+
+History findings are reported as `COMMIT:PATH:LINE`. To suppress a reviewed false positive, add `privacy-check: allow` in a comment on that line, or add a path pattern to `.privacy-scanignore`. For lines already committed, use the reported `COMMIT:PATH` as the pattern. Rotate real credentials instead of suppressing them.
 
 ---
 
@@ -168,7 +171,7 @@ The scanner checks tracked files, committed history, GitHub workflow/configurati
 ├── install.sh                  # Main idempotent installer
 ├── doctor.sh                   # Environment diagnostics and version health report
 ├── release.sh                  # Version bump, changelog, and annotated tag helper
-├── privacy-check.sh             # Redacted credential, PII, and GitHub identity scanner
+├── privacy-check.sh            # Redacted credential, PII, and GitHub identity scanner
 ├── .vimrc                      # Sensible Vim config with Vimwiki & plugins
 ├── .tmux.conf                  # Standalone tmux visual and reload configuration
 ├── .bash_aliases               # Shell shortcuts, PATH export, and helpers
