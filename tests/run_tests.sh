@@ -71,6 +71,12 @@ assert_bash_syntax "$REPO_DIR/tests/test_bash_aliases.sh" || true
 begin_test "tests/test_versioning.sh syntax"
 assert_bash_syntax "$REPO_DIR/tests/test_versioning.sh" || true
 
+begin_test "privacy-check.sh syntax"
+assert_bash_syntax "$REPO_DIR/privacy-check.sh" || true
+
+begin_test "tests/test_privacy_check.sh syntax"
+assert_bash_syntax "$REPO_DIR/tests/test_privacy_check.sh" || true
+
 begin_test ".bash_aliases syntax"
 assert_bash_syntax "$REPO_DIR/.bash_aliases" || true
 
@@ -121,6 +127,13 @@ else
     fail "release.sh is not executable"
 fi
 
+begin_test "privacy-check.sh is executable"
+if [ -x "$REPO_DIR/privacy-check.sh" ]; then
+    pass "$REPO_DIR/privacy-check.sh is executable"
+else
+    fail "privacy-check.sh is not executable"
+fi
+
 begin_test "tests/run_tests.sh is executable"
 if [ -x "$REPO_DIR/tests/run_tests.sh" ]; then
     pass "$REPO_DIR/tests/run_tests.sh is executable"
@@ -140,6 +153,13 @@ if bash "$SCRIPT_DIR/test_versioning.sh"; then
     pass "versioning and release checks passed"
 else
     fail "versioning and release checks failed"
+fi
+
+begin_test "privacy leakage checks"
+if bash "$SCRIPT_DIR/test_privacy_check.sh"; then
+    pass "privacy leakage checks passed"
+else
+    fail "privacy leakage checks failed"
 fi
 
 # ============================================================================

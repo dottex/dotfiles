@@ -1,0 +1,6 @@
+- id: privacy-check
+  name: Check for private information leakage
+  entry: privacy-check.sh
+  language: script
+  pass_filenames: false
+  args: [--files, --repo, .]

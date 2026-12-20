@@ -335,7 +335,7 @@ fi
 run_preflight_tests() {
     log_info "Running pre-release syntax and isolated regression checks..."
     local script test_script
-    for script in "$SCRIPT_DIR/install.sh" "$SCRIPT_DIR/doctor.sh" "$SCRIPT_DIR/release.sh" "$SCRIPT_DIR/.bash_aliases" "$SCRIPT_DIR"/tests/*.sh; do
+    for script in "$SCRIPT_DIR/install.sh" "$SCRIPT_DIR/doctor.sh" "$SCRIPT_DIR/release.sh" "$SCRIPT_DIR/privacy-check.sh" "$SCRIPT_DIR/.bash_aliases" "$SCRIPT_DIR"/tests/*.sh; do
         [ -f "$script" ] || continue
         bash -n "$script"
     done
@@ -344,7 +344,8 @@ run_preflight_tests() {
         "$SCRIPT_DIR/tests/test_doctor.sh" \
         "$SCRIPT_DIR/tests/test_installer.sh" \
         "$SCRIPT_DIR/tests/test_install_devtodo.sh" \
-        "$SCRIPT_DIR/tests/test_bash_aliases.sh"
+        "$SCRIPT_DIR/tests/test_bash_aliases.sh" \
+        "$SCRIPT_DIR/tests/test_privacy_check.sh"
     do
         [ -f "$test_script" ] || continue
         bash "$test_script" > /dev/null
